@@ -17,7 +17,21 @@ vi.mock("@/stores/settings", async () => {
     useSettingsStore: defineStore("settings", {
       state: () => ({
         appearance: { showQualitySwitch: false },
-        system: { system: { vocalSeparationEnabled: false } },
+        lyric: {
+          lyricSourcePreference: "auto",
+          lyricSourceOrder: ["netease"],
+          lyricFormatOrder: ["ttml", "yrc", "lrc"],
+          smartPreferOnline: false,
+          preferPluginLyric: false,
+          detectBackgroundLyrics: false,
+          autoGenerateWordByWord: false,
+          chineseConversion: "off",
+        },
+        system: {
+          system: { vocalSeparationEnabled: false },
+          lyric: { enableOnlineTTMLLyric: false, amllDbServer: "" },
+          localLyric: { enableLocalLyricOverride: false, repoDirs: [] },
+        },
         isDesktopLyricOpen: false,
       }),
     }),

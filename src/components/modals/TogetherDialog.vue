@@ -6,13 +6,17 @@
 import {
   buildTogetherShareLink,
   extractTogetherShortCode,
-  parseTogetherInvite,
+  isTogetherEligibleTrack,
+  parseAnyTogetherInvite,
 } from "@shared/types/together";
 import { useTogetherStore } from "@/stores/together";
+import { useMultiTogetherStore } from "@/stores/multiTogether";
 import { usePrivateMessageStore } from "@/stores/privateMessage";
 import { useUserStore } from "@/stores/user";
 import { useStatusStore } from "@/stores/status";
+import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
+import { toast } from "@/composables/useToast";
 
 const props = defineProps<{
   /** 是否打开对话框 */
@@ -27,14 +31,23 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const router = useRouter();
 const together = useTogetherStore();
+const multiTogether = useMultiTogetherStore();
 const dm = usePrivateMessageStore();
 const user = useUserStore();
 const status = useStatusStore();
+const media = useMediaStore();
 const settings = useSettingsStore();
 
 const inviteInput = ref("");
 const invitePickerOpen = ref(false);
-const parsedInvite = computed(() => parseTogetherInvite(inviteInput.value));
+const chatInput = ref("");
+const chatComposing = ref(false);
+const parsedInvite = computed(() => parseAnyTogetherInvite(inviteInput.value));
+const anyBusy = computed(() => together.isBusy || multiTogether.isBusy);
+const anyActive = computed(() => together.isActive || multiTogether.isActive);
+const canPushCurrentSong = computed(() =>
+  Boolean(media.track && isTogetherEligibleTrack(media.track)),
+);
 const shortCode = computed(() =>
   parsedInvite.value ? null : extractTogetherShortCode(inviteInput.value),
 );
@@ -92,9 +105,25 @@ const onCreate = async (): Promise<void> => {
   await together.createRoom();
 };
 
+const onCreateMulti = async (): Promise<void> => {
+  await multiTogether.createMultiRoom(1);
+};
+
+const onCreateFollow = async (): Promise<void> => {
+  await multiTogether.createFollowRoom();
+};
+
 const onJoin = async (): Promise<void> => {
-  if (!inviteInput.value.trim()) return;
-  const ok = await together.joinFromText(inviteInput.value);
+  const invite = parsedInvite.value;
+  if (!invite) return;
+  let ok = false;
+  if (invite.kind === "double") {
+    ok = await together.joinFromText(inviteInput.value);
+  } else if (invite.kind === "multi") {
+    ok = await multiTogether.joinMultiRoom(invite.roomId, invite.inviterId);
+  } else if (invite.kind === "follow") {
+    ok = await multiTogether.joinFollowRoom(invite.roomId, invite.inviterId);
+  }
   if (ok) inviteInput.value = "";
 };
 
@@ -103,9 +132,9 @@ const onPasteJoin = async (): Promise<void> => {
     const text = await navigator.clipboard.readText();
     if (text.trim()) {
       inviteInput.value = text.trim();
-      if (parseTogetherInvite(text)) {
-        const ok = await together.joinFromText(text);
-        if (ok) inviteInput.value = "";
+      const invite = parseAnyTogetherInvite(text);
+      if (invite) {
+        await onJoin();
       }
     }
   } catch {
@@ -114,11 +143,47 @@ const onPasteJoin = async (): Promise<void> => {
 };
 
 const onCopyLink = async (): Promise<void> => {
+  if (multiTogether.isActive && multiTogether.shareLink) {
+    try {
+      await navigator.clipboard.writeText(multiTogether.shareLink);
+      toast.success(t("common.copied"));
+    } catch {
+      toast.error(t("common.copyFailed"));
+    }
+    return;
+  }
   await together.copyShareLink();
 };
 
 const onLeave = async (): Promise<void> => {
+  if (multiTogether.isActive) {
+    await multiTogether.leaveRoom();
+    return;
+  }
   await together.leaveRoom();
+};
+
+const onPushCurrentToMulti = async (): Promise<void> => {
+  if (!media.track || !isTogetherEligibleTrack(media.track)) return;
+  if (multiTogether.mode === "follow") {
+    await multiTogether.recommendSongToFollowRoom(media.track.id);
+    return;
+  }
+  const ok = await multiTogether.operateMultiSong(media.track.id, 1);
+  if (ok) toast.success(t("together.multi.songPushed"));
+};
+
+const onSendRoomChat = async (): Promise<void> => {
+  const text = chatInput.value.trim();
+  if (!text) return;
+  const ok = await multiTogether.sendChatMessage(text);
+  if (ok) chatInput.value = "";
+};
+
+const onChatKeydown = (e: KeyboardEvent): void => {
+  if (e.key !== "Enter" || e.shiftKey || chatComposing.value || e.isComposing) return;
+  e.preventDefault();
+  void onSendRoomChat();
 };
 
 const onOpenMessages = (): void => {
@@ -134,6 +199,10 @@ const onToggleInvitePicker = async (): Promise<void> => {
 };
 
 const onInviteContact = async (peerId: string): Promise<void> => {
+  if (multiTogether.isActive && multiTogether.mode === "multi") {
+    await multiTogether.inviteFriends([peerId]);
+    return;
+  }
   if (!together.roomId) return;
   await dm.sendTogetherInvite(together.roomId, peerId);
 };
@@ -153,12 +222,12 @@ const onInviteContact = async (peerId: string): Promise<void> => {
       </SAlert>
 
       <!-- 连接中 / 退出中 -->
-      <SCard v-else-if="together.isBusy" class="p-4">
+      <SCard v-else-if="anyBusy" class="p-4">
         <div class="flex items-center justify-center gap-2 py-4 text-sm text-on-surface-variant">
           <SLoading size="small" />
           <span>
             {{
-              together.state === "leaving"
+              together.state === "leaving" || multiTogether.state === "leaving"
                 ? t("together.leaving")
                 : together.resuming
                   ? t("together.resuming")
@@ -167,6 +236,235 @@ const onInviteContact = async (peerId: string): Promise<void> => {
           </span>
         </div>
       </SCard>
+
+      <!-- 多人房 / 跟听房进行中 -->
+      <template v-else-if="multiTogether.isActive">
+        <SCard class="p-3.5 flex flex-col gap-3">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <IconLucideUsers class="w-4 h-4 text-primary shrink-0" />
+              <span class="text-sm font-medium text-on-surface truncate">
+                {{
+                  multiTogether.mode === "follow"
+                    ? t("together.follow.inRoom")
+                    : t("together.multi.inRoom")
+                }}
+              </span>
+            </div>
+            <STag type="primary" size="small">
+              {{
+                multiTogether.mode === "follow"
+                  ? t("together.follow.badge")
+                  : t("together.multi.badge")
+              }}
+            </STag>
+          </div>
+
+          <!-- 当前房间曲目与点歌控制 -->
+          <div
+            v-if="multiTogether.currentSong"
+            class="flex items-center gap-2.5 rounded-xl bg-on-surface/5 p-2.5"
+          >
+            <SImg
+              v-if="multiTogether.currentSong.cover"
+              :src="multiTogether.currentSong.cover"
+              class="size-10 shrink-0 rounded-lg"
+            />
+            <div class="min-w-0 flex-1">
+              <div class="truncate text-sm font-medium text-on-surface">
+                {{ multiTogether.currentSong.title }}
+              </div>
+              <div class="truncate text-xs text-on-surface-variant">
+                {{ multiTogether.currentSong.artists }}
+              </div>
+            </div>
+            <div class="flex shrink-0 items-center gap-1">
+              <SButton
+                size="small"
+                variant="secondary"
+                @click="multiTogether.toggleLocalFollowPause"
+              >
+                {{
+                  multiTogether.localMutedFollow
+                    ? t("together.multi.resumeSync")
+                    : t("together.multi.pauseLocal")
+                }}
+              </SButton>
+              <SButton
+                v-if="multiTogether.mode === 'multi'"
+                size="small"
+                variant="ghost"
+                circle
+                :disabled="multiTogether.operating"
+                :title="t('together.multi.skipSong')"
+                @click="
+                  multiTogether.operateMultiSong(
+                    multiTogether.currentSong.songId,
+                    4,
+                    multiTogether.currentSong.bizId,
+                  )
+                "
+              >
+                <template #icon><IconLucideSkipForward /></template>
+              </SButton>
+            </div>
+          </div>
+
+          <!-- 成员头像条 -->
+          <div v-if="multiTogether.members.length" class="flex flex-wrap gap-1.5">
+            <div
+              v-for="member in multiTogether.members"
+              :key="member.userId"
+              class="flex items-center gap-1.5 rounded-full bg-on-surface/6 px-2 py-1 text-xs"
+            >
+              <SImg
+                v-if="member.avatarUrl"
+                :src="member.avatarUrl"
+                class="size-4 rounded-full shrink-0"
+              />
+              <span class="max-w-24 truncate">{{ member.nickname || member.userId }}</span>
+            </div>
+          </div>
+
+          <!-- 待播点歌台（多人房） -->
+          <div v-if="multiTogether.mode === 'multi'" class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs text-on-surface-variant">
+                {{ t("together.multi.queueTitle", { count: multiTogether.nextSongs.length }) }}
+              </span>
+              <SButton
+                v-if="canPushCurrentSong"
+                size="small"
+                variant="tertiary"
+                :disabled="multiTogether.operating"
+                @click="onPushCurrentToMulti"
+              >
+                {{ t("together.multi.pushCurrent") }}
+              </SButton>
+            </div>
+            <div
+              v-if="multiTogether.nextSongs.length"
+              class="flex max-h-32 flex-col gap-1 overflow-y-auto"
+            >
+              <div
+                v-for="entry in multiTogether.nextSongs"
+                :key="`${entry.songId}-${entry.bizId}`"
+                class="flex items-center justify-between gap-2 rounded-lg bg-on-surface/4 px-2.5 py-1.5 text-xs"
+              >
+                <div class="min-w-0 flex-1 truncate">
+                  <span class="font-medium text-on-surface">{{ entry.title }}</span>
+                  <span v-if="entry.artists" class="text-on-surface-variant">
+                    · {{ entry.artists }}
+                  </span>
+                </div>
+                <div class="flex shrink-0 items-center gap-1">
+                  <SButton
+                    size="tiny"
+                    variant="ghost"
+                    :disabled="multiTogether.operating"
+                    @click="multiTogether.operateMultiSong(entry.songId, 2, entry.bizId)"
+                  >
+                    {{ t("together.multi.topSong") }}
+                  </SButton>
+                  <SButton
+                    size="tiny"
+                    variant="ghost"
+                    circle
+                    :disabled="multiTogether.operating"
+                    @click="multiTogether.operateMultiSong(entry.songId, 7, entry.bizId)"
+                  >
+                    <template #icon><IconLucideX /></template>
+                  </SButton>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 跟听模式推荐歌曲 -->
+          <div v-else-if="canPushCurrentSong" class="flex justify-end">
+            <SButton
+              size="small"
+              variant="secondary"
+              :disabled="multiTogether.operating"
+              @click="onPushCurrentToMulti"
+            >
+              {{ t("together.follow.recommendCurrent") }}
+            </SButton>
+          </div>
+
+          <!-- 分享链接 -->
+          <div v-if="multiTogether.shareLink" class="flex items-center gap-2 pt-0.5">
+            <SInput :model-value="multiTogether.shareLink" readonly class="flex-1" />
+            <SButton variant="secondary" @click="onCopyLink">
+              <template #icon><IconLucideCopy /></template>
+              {{ t("together.copyLink") }}
+            </SButton>
+          </div>
+
+          <!-- 私信邀请好友（多人房） -->
+          <div v-if="multiTogether.mode === 'multi'" class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between">
+              <SButton variant="tertiary" size="small" @click="onToggleInvitePicker">
+                <template #icon><IconLucideMail /></template>
+                {{ t("together.inviteViaDm") }}
+              </SButton>
+              <SButton variant="ghost" size="small" @click="onOpenMessages">
+                {{ t("together.openMessages") }}
+              </SButton>
+            </div>
+            <div
+              v-if="invitePickerOpen"
+              class="flex flex-wrap gap-1.5 p-2 rounded-xl border border-solid border-outline-variant/15 bg-on-surface/5"
+            >
+              <SButton
+                v-for="contact in recentContacts"
+                :key="contact.userId"
+                size="small"
+                variant="secondary"
+                @click="onInviteContact(contact.userId)"
+              >
+                {{ contact.nickname || contact.userId }}
+              </SButton>
+            </div>
+          </div>
+
+          <!-- 轻量房间文字聊天（多人房） -->
+          <div v-if="multiTogether.mode === 'multi'" class="flex flex-col gap-2 pt-1">
+            <div
+              v-if="multiTogether.chatMessages.length"
+              class="flex max-h-28 flex-col gap-1 overflow-y-auto rounded-lg bg-on-surface/4 p-2 text-xs"
+            >
+              <div v-for="msg in multiTogether.chatMessages.slice(-20)" :key="msg.id">
+                <span class="font-medium text-primary">{{ msg.nickname }}：</span>
+                <span class="text-on-surface">{{ msg.content }}</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <input
+                v-model="chatInput"
+                type="text"
+                maxlength="120"
+                class="min-w-0 flex-1 rounded-full border border-solid border-on-surface/15 bg-surface-container-low/60 px-3 py-1.5 text-xs text-on-surface outline-none focus:border-primary"
+                :placeholder="t('together.multi.chatPlaceholder')"
+                :disabled="multiTogether.sendingChat"
+                @compositionstart="chatComposing = true"
+                @compositionend="chatComposing = false"
+                @keydown="onChatKeydown"
+              />
+              <SButton
+                size="small"
+                type="primary"
+                round
+                :loading="multiTogether.sendingChat"
+                :disabled="!chatInput.trim()"
+                @click="onSendRoomChat"
+              >
+                {{ t("messages.send") }}
+              </SButton>
+            </div>
+          </div>
+        </SCard>
+      </template>
 
       <!-- 房间进行中 -->
       <template v-else-if="together.isActive">
@@ -368,7 +666,23 @@ const onInviteContact = async (peerId: string): Promise<void> => {
               })
             }}
           </div>
-          <div class="flex justify-end pt-0.5">
+          <div class="flex flex-wrap justify-end gap-2 pt-0.5">
+            <SButton
+              variant="secondary"
+              size="small"
+              :disabled="!together.canCreate"
+              @click="onCreateFollow"
+            >
+              {{ t("together.follow.createAction") }}
+            </SButton>
+            <SButton
+              variant="secondary"
+              size="small"
+              :disabled="!together.canCreate"
+              @click="onCreateMulti"
+            >
+              {{ t("together.multi.createAction") }}
+            </SButton>
             <SButton type="primary" :disabled="!together.canCreate" @click="onCreate">
               <template #icon><IconLucideUsers /></template>
               {{ t("together.createAction") }}
@@ -424,10 +738,10 @@ const onInviteContact = async (peerId: string): Promise<void> => {
 
     <template #footer="{ close }">
       <SButton
-        v-if="together.isActive"
+        v-if="anyActive"
         type="error"
         variant="tertiary"
-        :disabled="together.isBusy"
+        :disabled="anyBusy"
         @click="onLeave"
       >
         <template #icon><IconLucideLogOut /></template>

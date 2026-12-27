@@ -2836,6 +2836,25 @@
       "skippedMixed": "已自动跳过 {count} 首不支持一起听的曲目（含 {cloud} 首云盘、{nonNcm} 首非 NCM 音源）",
       "skippedGeneric": "已自动跳过 {count} 首不支持一起听的曲目",
       "personalFm": "一起听进行中不支持私人 FM，请先退出一起听"
+    },
+    "multi": {
+      "badge": "多人一起听",
+      "inRoom": "多人一起听进行中",
+      "createAction": "创建多人房",
+      "queueTitle": "点歌台待播（{count}）",
+      "pushCurrent": "推当前歌入队",
+      "songPushed": "已推送当前歌曲到多人房队列",
+      "topSong": "顶歌",
+      "skipSong": "切下一首",
+      "pauseLocal": "本地暂停",
+      "resumeSync": "恢复追齐进度",
+      "chatPlaceholder": "在房间发条弹幕/文字（Enter 发送）"
+    },
+    "follow": {
+      "badge": "跟听房间",
+      "inRoom": "跟听模式进行中",
+      "createAction": "创建跟听房",
+      "recommendCurrent": "向房主推荐当前歌曲"
     }
   },
   "messages": {

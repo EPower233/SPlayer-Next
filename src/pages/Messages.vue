@@ -7,6 +7,7 @@ import type { PrivateMessageCard } from "@shared/types/privateMessage";
 import { isTogetherEligibleTrack } from "@shared/types/together";
 import { usePrivateMessageStore } from "@/stores/privateMessage";
 import { useTogetherStore } from "@/stores/together";
+import { useMultiTogetherStore } from "@/stores/multiTogether";
 import { useMediaStore } from "@/stores/media";
 import { useUserStore } from "@/stores/user";
 import { songsByIds } from "@/apis/song/netease";
@@ -17,6 +18,7 @@ import { toast } from "@/composables/useToast";
 const { t } = useI18n();
 const dm = usePrivateMessageStore();
 const together = useTogetherStore();
+const multiTogether = useMultiTogetherStore();
 const media = useMediaStore();
 const user = useUserStore();
 
@@ -119,6 +121,16 @@ const onCardAction = async (card: PrivateMessageCard): Promise<void> => {
     }
     together.dialogOpen = true;
     await together.joinInvite({ roomId: card.roomId, inviterId: card.inviterId });
+    return;
+  }
+  if (card.kind === "together_multi_invite") {
+    together.dialogOpen = true;
+    await multiTogether.joinMultiRoom(card.roomId, card.inviterId);
+    return;
+  }
+  if (card.kind === "together_follow_invite") {
+    together.dialogOpen = true;
+    await multiTogether.joinFollowRoom(card.roomId, card.inviterId);
     return;
   }
   if (card.kind === "song") {
@@ -358,9 +370,13 @@ const onCardAction = async (card: PrivateMessageCard): Promise<void> => {
                 {{ msg.text }}
               </div>
 
-              <!-- 一起听邀请卡片 -->
+              <!-- 一起听邀请卡片（兼容双人 / 多人 / 跟听） -->
               <div
-                v-if="msg.card?.kind === 'together_invite'"
+                v-if="
+                  msg.card?.kind === 'together_invite' ||
+                  msg.card?.kind === 'together_multi_invite' ||
+                  msg.card?.kind === 'together_follow_invite'
+                "
                 class="w-72 max-w-[85%] rounded-2xl border border-solid border-primary/35 bg-on-surface/6 p-3 flex flex-col gap-2.5"
               >
                 <div class="flex items-center gap-2.5">
@@ -386,12 +402,20 @@ const onCardAction = async (card: PrivateMessageCard): Promise<void> => {
                   </div>
                 </div>
                 <div class="flex items-center justify-between gap-2 pt-0.5">
-                  <STag size="small" type="primary">{{ t("together.title") }}</STag>
+                  <STag size="small" type="primary">
+                    {{
+                      msg.card.kind === "together_multi_invite"
+                        ? t("together.multi.badge")
+                        : msg.card.kind === "together_follow_invite"
+                          ? t("together.follow.badge")
+                          : t("together.title")
+                    }}
+                  </STag>
                   <SButton
                     v-if="msg.card.inviterId !== myUserId"
                     type="primary"
                     size="small"
-                    :disabled="together.isBusy"
+                    :disabled="together.isBusy || multiTogether.isBusy"
                     @click="onCardAction(msg.card)"
                   >
                     {{ t("messages.joinTogether") }}

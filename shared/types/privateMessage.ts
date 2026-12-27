@@ -2,7 +2,12 @@
  * NCM 私信收件箱与一起听邀请卡片共享类型和解析工具
  */
 
-import { parseTogetherInvite, type TogetherInvite } from "./together";
+import {
+  parseAnyTogetherInvite,
+  parseTogetherInvite,
+  type TogetherInvite,
+  type UnifiedTogetherInvite,
+} from "./together";
 
 /** 私信中可交互的卡片类型 */
 export type PrivateMessageCard =
@@ -10,6 +15,22 @@ export type PrivateMessageCard =
       kind: "together_invite";
       roomId: string;
       inviterId: string;
+      title: string;
+      subtitle: string;
+      cover: string;
+    }
+  | {
+      kind: "together_multi_invite";
+      roomId: string;
+      inviterId?: string;
+      title: string;
+      subtitle: string;
+      cover: string;
+    }
+  | {
+      kind: "together_follow_invite";
+      roomId: string;
+      inviterId?: string;
       title: string;
       subtitle: string;
       cover: string;
@@ -142,6 +163,54 @@ export const extractTogetherInviteFromPayload = (value: unknown): TogetherInvite
   return visit(value, 0);
 };
 
+/** 遍历私信载荷，识别双人、多人与跟听三类一起听邀请 */
+export const extractAnyTogetherInviteFromPayload = (
+  value: unknown,
+): UnifiedTogetherInvite | null => {
+  const seen = new Set<string>();
+  let budget = 200;
+
+  const visit = (item: unknown, depth: number): UnifiedTogetherInvite | null => {
+    if (--budget < 0 || depth > 8 || item === null || item === undefined) return null;
+    if (typeof item === "string") {
+      const trimmed = item.trim().slice(0, 20_000);
+      if (!trimmed || seen.has(trimmed)) return null;
+      seen.add(trimmed);
+      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        try {
+          return visit(JSON.parse(trimmed), depth + 1);
+        } catch {
+          // 非 JSON 文本则继续按 URL 扫描
+        }
+      }
+      return parseAnyTogetherInvite(trimmed, 20_000);
+    }
+    if (Array.isArray(item)) {
+      for (const child of item.slice(0, 30)) {
+        const found = visit(child, depth + 1);
+        if (found) return found;
+      }
+      return null;
+    }
+    if (isRecord(item)) {
+      for (const priorityKey of ["nativeUrl", "generalMsg", "webUrl", "msg", "body", "msgBody"]) {
+        if (priorityKey in item) {
+          const found = visit(item[priorityKey], depth + 1);
+          if (found) return found;
+        }
+      }
+      for (const [k, v] of Object.entries(item).slice(0, 30)) {
+        if (["fromUser", "toUser", "user", "traceInfo"].includes(k)) continue;
+        const found = visit(v, depth + 1);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+
+  return visit(value, 0);
+};
+
 /** 解析单条私信的正文与卡片载荷 */
 export const parsePrivateMessageBody = (
   rawMsg: unknown,
@@ -162,25 +231,59 @@ export const parsePrivateMessageBody = (
   const msgType = typeof payload.type === "number" ? payload.type : -1;
   const general = isRecord(payload.generalMsg) ? payload.generalMsg : null;
 
-  // 1. 优先识别双人一起听邀请卡片或文字邀请链接
-  const invite = extractTogetherInviteFromPayload(envelope ? [payload, envelope] : payload);
+  // 1. 优先识别双人、多人或跟听一起听邀请卡片或文字邀请链接
+  const invite = extractAnyTogetherInviteFromPayload(envelope ? [payload, envelope] : payload);
   if (invite) {
+    const defaultTitle =
+      invite.kind === "multi"
+        ? "邀请你加入多人一起听"
+        : invite.kind === "follow"
+          ? "邀请你跟听音乐"
+          : "邀请你一起听歌";
     const title =
-      asText(general?.title) || asText(payload.title) || asText(payload.msg) || "邀请你一起听歌";
+      asText(general?.title) || asText(payload.title) || asText(payload.msg) || defaultTitle;
     const subtitle = asText(general?.subTitle) || asText(general?.inboxBriefContent) || "";
     const cover = safeHttpsUrl(general?.cover);
     const text = asText(payload.msg);
-    return {
-      text: text && text !== title ? text : "",
-      card: {
-        kind: "together_invite",
-        roomId: invite.roomId,
-        inviterId: invite.inviterId,
-        title,
-        subtitle,
-        cover,
-      },
-    };
+    if (invite.kind === "double" && invite.inviterId) {
+      return {
+        text: text && text !== title ? text : "",
+        card: {
+          kind: "together_invite",
+          roomId: invite.roomId,
+          inviterId: invite.inviterId,
+          title,
+          subtitle,
+          cover,
+        },
+      };
+    }
+    if (invite.kind === "multi") {
+      return {
+        text: text && text !== title ? text : "",
+        card: {
+          kind: "together_multi_invite",
+          roomId: invite.roomId,
+          inviterId: invite.inviterId,
+          title,
+          subtitle,
+          cover,
+        },
+      };
+    }
+    if (invite.kind === "follow") {
+      return {
+        text: text && text !== title ? text : "",
+        card: {
+          kind: "together_follow_invite",
+          roomId: invite.roomId,
+          inviterId: invite.inviterId,
+          title,
+          subtitle,
+          cover,
+        },
+      };
+    }
   }
 
   // 2. 一起听结束记录汇总卡片（type=51）

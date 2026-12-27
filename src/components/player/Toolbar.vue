@@ -4,6 +4,7 @@ import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
 import { useTogetherStore } from "@/stores/together";
+import { useMultiTogetherStore } from "@/stores/multiTogether";
 import { useRelayStore } from "@/stores/relay";
 import { useUserStore } from "@/stores/user";
 import * as player from "@/core/player";
@@ -33,8 +34,10 @@ const status = useStatusStore();
 const media = useMediaStore();
 const settings = useSettingsStore();
 const together = useTogetherStore();
+const multiTogether = useMultiTogetherStore();
 const relay = useRelayStore();
 const user = useUserStore();
+const anyTogetherActive = computed(() => together.isActive || multiTogether.isActive);
 const { isDesktopLyricOpen } = storeToRefs(settings);
 
 const buttonType = computed<"default" | "cover">(() => (props.cover ? "cover" : "default"));
@@ -104,7 +107,7 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => [
     key: "together",
     label: t("together.title"),
     icon: IconLucideUsers,
-    show: !together.isActive,
+    show: !anyTogetherActive.value,
   },
 ]);
 
@@ -178,9 +181,9 @@ const onMoreMenuSelect = (key: string): void => {
     >
       <template #icon><IconLucideCaptions /></template>
     </SButton>
-    <!-- 一起听（仅在房间进行中于工具栏高亮显示，空闲时位于更多菜单） -->
+    <!-- 一起听（双人 / 多人 / 跟听进行中于工具栏高亮显示，空闲时位于更多菜单） -->
     <SButton
-      v-if="together.isActive"
+      v-if="anyTogetherActive"
       :type="togetherButtonType"
       variant="tertiary"
       circle

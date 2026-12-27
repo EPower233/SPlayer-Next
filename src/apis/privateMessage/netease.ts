@@ -24,6 +24,10 @@ const cardPreviewFallback = (card: PrivateMessageItem["card"]): string => {
   switch (card.kind) {
     case "together_invite":
       return `[一起听] ${card.title}`;
+    case "together_multi_invite":
+      return `[多人一起听] ${card.title}`;
+    case "together_follow_invite":
+      return `[跟听] ${card.title}`;
     case "together_record":
       return `[一起听记录] ${card.title}`;
     case "song":
@@ -76,7 +80,10 @@ export const parseConversationPage = (
       preview,
       lastMsgTime: typeof raw.lastMsgTime === "number" ? raw.lastMsgTime : 0,
       unreadCount: typeof raw.newMsgCount === "number" ? Math.max(0, raw.newMsgCount) : 0,
-      hasTogetherInvite: parsed.card?.kind === "together_invite",
+      hasTogetherInvite:
+        parsed.card?.kind === "together_invite" ||
+        parsed.card?.kind === "together_multi_invite" ||
+        parsed.card?.kind === "together_follow_invite",
     });
   }
   return {

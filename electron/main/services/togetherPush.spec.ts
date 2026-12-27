@@ -279,4 +279,26 @@ describe("一起听主进程推送", () => {
     expect(h.notify).not.toHaveBeenCalledWith({ kind: "ended" });
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("支持跟听（FOLLOW_LISTEN）的 40001 同步与 40101 结束推送帧", async () => {
+    const h = harness("flt_room_1");
+    await h.start();
+    const fltFrame = (id: number, type: number) =>
+      JSON.stringify({
+        id,
+        topic: "chatroom_msg_im_notice_new",
+        data: JSON.stringify({
+          bizType: "FOLLOW_LISTEN",
+          content: JSON.stringify({
+            roomid: "flt_room_1",
+            ext: JSON.stringify({ serverExt: JSON.stringify({ type }) }),
+          }),
+        }),
+      });
+    h.receive(fltFrame(101, 40001));
+    expect(h.notify).toHaveBeenLastCalledWith({ kind: "sync" });
+    h.receive(fltFrame(102, 40101));
+    expect(h.notify).toHaveBeenLastCalledWith({ kind: "ended" });
+    h.client.close();
+  });
 });

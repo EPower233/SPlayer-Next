@@ -49,10 +49,22 @@ const record = (value: unknown): Record<string, unknown> | null => {
   return isRecord(value) ? value : null;
 };
 
-/** 兼容聊天室的 attach 与直接 content 两种封装，禁止转发原始消息 */
+/** 兼容双人一起听（listen_together）与跟听（FOLLOW_LISTEN）的实时推送帧，禁止转发原始消息 */
 const parseRoomEvent = (data: unknown, chatRoomId: string): TogetherPush | null => {
   const ext = record(data);
-  if (ext?.bizType !== "listen_together") return null;
+  if (!ext) return null;
+  if (ext.bizType === "FOLLOW_LISTEN") {
+    const room = record(ext.content);
+    if (!room || readChatRoomId(room.roomid) !== chatRoomId) return null;
+    const innerExt = record(room.ext);
+    const serverExt = record(innerExt?.serverExt);
+    const eventType = Number(serverExt?.type ?? 0);
+    if (eventType === 40001) return { kind: "sync" };
+    if (eventType === 40101) return { kind: "ended" };
+    if (eventType >= 40000 && eventType < 41000) return { kind: "queue" };
+    return null;
+  }
+  if (ext.bizType !== "listen_together") return null;
   const room = record(ext.content);
   if (!room || readChatRoomId(room.roomid) !== chatRoomId) return null;
   const envelope = room.attach ? record(room.attach) : room;

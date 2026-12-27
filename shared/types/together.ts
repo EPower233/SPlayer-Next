@@ -21,6 +21,21 @@ export const TOGETHER_ROOM_ENDED_CODE = 488;
 /** 官方双人一起听分享落地页 */
 export const TOGETHER_SHARE_URL = "https://st.music.163.com/listen-together/share/index.html";
 
+/** 官方多人一起听分享落地页 */
+export const TOGETHER_MULTI_SHARE_URL =
+  "https://st.music.163.com/listen-together/multishare/index.html";
+
+/** 一起听房间类型：双人 / 多人 / 跟听 */
+export type TogetherRoomKind = "double" | "multi" | "follow";
+
+/** 统一的一起听邀请结构（兼容双人、多人与跟听） */
+export interface UnifiedTogetherInvite {
+  kind: TogetherRoomKind;
+  roomId: string;
+  inviterId?: string;
+  songId?: string;
+}
+
 /** 只在会话存活期间计时，调用返回的函数即可取消 */
 export type TogetherSchedule = (
   callback: () => void,
@@ -317,4 +332,130 @@ export const buildTogetherShareLink = (
     url.searchParams.set("songId", songId);
   }
   return url.toString();
+};
+
+/** 构造官方兼容的多人一起听分享链接 */
+export const buildMultiTogetherShareLink = (
+  roomId: string,
+  inviterId?: string,
+  songId?: string,
+): string => {
+  if (!isValidTogetherRoomId(roomId)) return "";
+  const url = new URL(TOGETHER_MULTI_SHARE_URL);
+  url.searchParams.set("roomId", roomId);
+  if (inviterId && isValidTogetherUserId(inviterId)) {
+    url.searchParams.set("inviterId", inviterId);
+  }
+  if (songId && isValidTogetherSongId(songId)) {
+    url.searchParams.set("songId", songId);
+  }
+  return url.toString();
+};
+
+/** 构造官方兼容的跟听房间分享链接（isFLT=true） */
+export const buildFollowTogetherShareLink = (roomId: string, inviterId?: string): string => {
+  if (!isValidTogetherRoomId(roomId)) return "";
+  const url = new URL(TOGETHER_SHARE_URL);
+  url.searchParams.set("roomId", roomId);
+  if (inviterId && isValidTogetherUserId(inviterId)) {
+    url.searchParams.set("inviterId", inviterId);
+  }
+  url.searchParams.set("isFLT", "true");
+  return url.toString();
+};
+
+/** 识别双人、多人（multishare）与跟听（isFLT）三类官方链接及嵌套跳转容器 */
+export const parseAnyTogetherInviteUrl = (
+  candidate: string,
+  depth = 0,
+): UnifiedTogetherInvite | null => {
+  if (!candidate || depth > 6) return null;
+  let url: URL;
+  try {
+    const raw = /^(?:https?|orpheus)%3a/i.test(candidate)
+      ? decodeURIComponent(candidate)
+      : candidate;
+    url = new URL(raw.replace(/\\&/g, "&").replace(/&amp;|&#0*38;|&#x0*26;/gi, "&"));
+  } catch {
+    return null;
+  }
+  if (url.username || url.password || url.port) return null;
+  const params = url.searchParams;
+  const isFlt = params.getAll("isFLT").some((flag) => /^(?:true|1)$/i.test(flag.trim()));
+
+  const web =
+    (url.protocol === "https:" || url.protocol === "http:") &&
+    (url.hostname === "st.music.163.com" || url.hostname === "music.163.com");
+  const native = url.protocol === "orpheus:";
+
+  const roomId = params.get("roomId")?.trim() ?? "";
+  const rawInviter = (params.get("inviterId") ?? params.get("inviterUid") ?? "").trim();
+  const inviterId = isValidTogetherUserId(rawInviter) ? rawInviter : undefined;
+  const rawSong = params.get("songId")?.trim() ?? "";
+  const songId = isValidTogetherSongId(rawSong) ? rawSong : undefined;
+
+  const isMultiPath =
+    (web && /^\/listen-together\/multishare(?:\/index\.html|\/)?$/i.test(url.pathname)) ||
+    (native &&
+      url.hostname === "nm" &&
+      /^\/(?:play\/)?multiListenTogether\/joinRoom$/i.test(url.pathname));
+  if (isMultiPath && isValidTogetherRoomId(roomId)) {
+    return { kind: "multi", roomId, inviterId, songId };
+  }
+
+  const isFollowPath =
+    (native &&
+      url.hostname === "nm" &&
+      /^\/(?:play\/)?followListenTogether\/enter$/i.test(url.pathname)) ||
+    (isFlt &&
+      ((web && /^\/listen-together\/share(?:\/index\.html|\/)?$/i.test(url.pathname)) ||
+        (native && url.hostname === "nm" && url.pathname === "/play/listenTogether")));
+  if (isFollowPath && isValidTogetherRoomId(roomId)) {
+    return { kind: "follow", roomId, inviterId, songId };
+  }
+
+  const isPairPath =
+    !isFlt &&
+    ((web && /^\/listen-together\/share(?:\/index\.html|\/)?$/i.test(url.pathname)) ||
+      (native && url.hostname === "nm" && url.pathname === "/play/listenTogether"));
+  if (isPairPath && isValidTogetherRoomId(roomId) && inviterId) {
+    return { kind: "double", roomId, inviterId, songId };
+  }
+
+  const wrapper =
+    (native && url.hostname === "open" && (!url.pathname || url.pathname === "/")) ||
+    (web && url.pathname === "/app-upgrade/index/index.html");
+  if (!wrapper && !isPairPath && !isMultiPath && !isFollowPath) return null;
+  for (const key of ["url1", "url2", "url"]) {
+    for (const nested of params.getAll(key).slice(0, 3)) {
+      const invite = parseAnyTogetherInviteUrl(nested, depth + 1);
+      if (invite) {
+        if (isFlt && invite.kind === "double") return { ...invite, kind: "follow" };
+        return invite;
+      }
+    }
+  }
+  return null;
+};
+
+/** 从分享文案或链接中提取双人 / 多人 / 跟听任意一种官方一起听邀请 */
+export const parseAnyTogetherInvite = (
+  text: string,
+  maxLength = 4096,
+): UnifiedTogetherInvite | null => {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > maxLength) return null;
+  const content = trimmed
+    .replace(/([?&]inviterName=)[^?&\r\n]*(?=&)/gi, "$1")
+    .replace(/[，。；！？、](?=(?:https?|orpheus)(?::\/\/|%3a%2f%2f))/gi, " ");
+  const matches = content.match(/(?:https?|orpheus)(?::\/\/|%3a%2f%2f)[^\s<>"]+/gi) ?? [];
+  for (const raw of matches.slice(0, 12)) {
+    const tailStart = Math.max(raw.lastIndexOf("&"), raw.lastIndexOf("%")) + 1;
+    const tail = raw.slice(tailStart).split(/[(“”‘’【】（）：《》。，、；！？～｜…]/, 1)[0];
+    const invite = parseAnyTogetherInviteUrl(
+      raw.slice(0, tailStart) + tail.replace(/[.,;:!?'\])]+$/, ""),
+    );
+    if (invite) return invite;
+  }
+  return null;
 };

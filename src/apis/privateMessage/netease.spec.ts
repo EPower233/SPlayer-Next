@@ -72,7 +72,10 @@ describe("双人邀请在分享文案、协议唤起和私信中的识别一致"
         expect(parseTogetherInvite(url)).toBeNull();
         expect(
           parsePrivateMessageBody({ type: 23, generalMsg: { nativeUrl: url } }).card,
-        ).toBeNull();
+        ).toMatchObject({
+          kind: "together_follow_invite",
+          roomId: invite.roomId,
+        });
       }
     },
   );

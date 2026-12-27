@@ -14,6 +14,7 @@ import { useUserStore } from "@/stores/user";
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import { useTogetherStore } from "@/stores/together";
+import { useMultiTogetherStore } from "@/stores/multiTogether";
 import * as queue from "@/stores/queue";
 import * as playback from "@/services/playback";
 import * as player from "@/core/player";
@@ -197,13 +198,15 @@ export const useRelayStore = defineStore(
     let progressTimer: ReturnType<typeof setInterval> | null = null;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
+    const isAnyTogetherActive = (): boolean =>
+      useTogetherStore().isActive || useMultiTogetherStore().isActive;
+
     const canUploadNow = (): boolean => {
       const user = useUserStore();
-      const together = useTogetherStore();
       const media = useMediaStore();
       if (!user.isLoggedIn || !autoSubmitEnabled.value) return false;
       // 一起听进行中时暂停跨端接力上报（对齐 Android PlayContinueHandleImp）
-      if (together.isActive) return false;
+      if (isAnyTogetherActive()) return false;
       if (!media.track || media.track.source !== "netease") return false;
       return /^\d+$/.test(media.track.id);
     };
@@ -275,10 +278,9 @@ export const useRelayStore = defineStore(
       const user = useUserStore();
       const status = useStatusStore();
       const media = useMediaStore();
-      const together = useTogetherStore();
       if (
         !user.isLoggedIn ||
-        together.isActive ||
+        isAnyTogetherActive() ||
         !media.track ||
         media.track.source !== "netease"
       ) {
@@ -351,7 +353,7 @@ export const useRelayStore = defineStore(
       if (!useUserStore().isLoggedIn) {
         return { ok: false, error: "请先登录 NCM 账号" };
       }
-      if (useTogetherStore().isActive) {
+      if (isAnyTogetherActive()) {
         return { ok: false, error: "请先退出一起听房间再拉取跨端进度" };
       }
       pulling.value = true;

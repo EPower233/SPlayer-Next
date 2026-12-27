@@ -15,6 +15,8 @@ import { resetXeapiKey } from "./core/xeapi";
 import { resetWebClientSession } from "./core/webClient";
 import { modules } from "./modules";
 import { TOGETHER_MODULE_NAMES } from "./modules/listen_together";
+import { MULTI_TOGETHER_MODULE_NAMES } from "./modules/listen_together_multi";
+import { FOLLOW_LISTEN_MODULE_NAMES } from "./modules/follow_listen";
 import { PRIVATE_MESSAGE_MODULE_NAMES } from "./modules/private_message";
 import { PLAY_RECORD_MODULE_NAMES } from "./modules/play_record_manage";
 import { RELAY_MODULE_NAMES } from "./modules/play_relay";
@@ -97,6 +99,8 @@ const NON_CACHEABLE: ReadonlySet<string> = new Set([
   "comment_like",
   "comment_action",
   ...TOGETHER_MODULE_NAMES,
+  ...MULTI_TOGETHER_MODULE_NAMES,
+  ...FOLLOW_LISTEN_MODULE_NAMES,
   ...PRIVATE_MESSAGE_MODULE_NAMES,
   ...PLAY_RECORD_MODULE_NAMES,
   ...RELAY_MODULE_NAMES,

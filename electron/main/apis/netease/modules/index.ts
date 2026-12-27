@@ -104,6 +104,8 @@ import album_sublist from "./album_sublist";
 import artist_sub from "./artist_sub";
 import artist_sublist from "./artist_sublist";
 import { togetherModules } from "./listen_together";
+import { multiTogetherModules } from "./listen_together_multi";
+import { followListenModules } from "./follow_listen";
 import { privateMessageModules } from "./private_message";
 import { playRecordModules } from "./play_record_manage";
 import { relayModules } from "./play_relay";
@@ -214,6 +216,8 @@ export const modules: Record<string, NeteaseModule> = {
   artist_sublist,
 
   ...togetherModules,
+  ...multiTogetherModules,
+  ...followListenModules,
   ...privateMessageModules,
   ...playRecordModules,
   ...relayModules,

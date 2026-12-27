@@ -10,7 +10,17 @@ const sendText = vi.fn().mockResolvedValue(true);
 vi.mock("@/stores/user", () => ({
   useUserStore: () => user,
 }));
-vi.mock("@/stores/together", () => ({ useTogetherStore: () => ({ isActive: false }) }));
+vi.mock("@/stores/together", () => ({
+  useTogetherStore: () => ({ isActive: false, isBusy: false }),
+}));
+vi.mock("@/stores/multiTogether", () => ({
+  useMultiTogetherStore: () => ({
+    isActive: false,
+    isBusy: false,
+    joinMultiRoom: vi.fn(),
+    joinFollowRoom: vi.fn(),
+  }),
+}));
 vi.mock("@/stores/media", () => ({ useMediaStore: () => ({ track: null }) }));
 vi.mock("@/apis/song/netease", () => ({ songsByIds: vi.fn() }));
 vi.mock("@/utils/navigate", () => ({}));

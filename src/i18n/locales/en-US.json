@@ -2836,6 +2836,25 @@
       "skippedMixed": "Skipped {count} unsupported track(s) ({cloud} Cloud Drive, {nonNcm} non-NCM).",
       "skippedGeneric": "Skipped {count} track(s) not supported in Listen Together.",
       "personalFm": "Personal FM is unavailable during Listen Together. Leave the room first."
+    },
+    "multi": {
+      "badge": "Multi Room",
+      "inRoom": "Multi-User Room Active",
+      "createAction": "Create Multi Room",
+      "queueTitle": "Room Queue ({count})",
+      "pushCurrent": "Push Current Song",
+      "songPushed": "Pushed current song to room queue",
+      "topSong": "Move to Top",
+      "skipSong": "Skip Song",
+      "pauseLocal": "Pause Locally",
+      "resumeSync": "Resume & Catch Up",
+      "chatPlaceholder": "Say something in the room (Enter to send)"
+    },
+    "follow": {
+      "badge": "Follow Listen",
+      "inRoom": "Follow Listen Active",
+      "createAction": "Create Follow Room",
+      "recommendCurrent": "Recommend Current Song"
     }
   },
   "messages": {
