@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const userId = ref<number | null>(10001);
+const multiBusy = ref(false);
 
 vi.mock("@/apis/netease", () => ({
   netease: {
@@ -46,7 +47,7 @@ vi.mock("@/stores/together", () => ({
 }));
 
 vi.mock("@/stores/multiTogether", () => ({
-  useMultiTogetherStore: () => ({ isActive: mocks.multiTogetherActive }),
+  useMultiTogetherStore: () => ({ isActive: mocks.multiTogetherActive, isBusy: multiBusy.value }),
 }));
 
 vi.mock("@/stores/status", () => ({
@@ -101,6 +102,7 @@ describe("cross-device playback relay", () => {
     vi.clearAllMocks();
     mocks.togetherActive = false;
     mocks.multiTogetherActive = false;
+    multiBusy.value = false;
     mocks.isLoggedIn = true;
     userId.value = 10001;
     mocks.track = makeTrack("1001");
@@ -251,5 +253,54 @@ describe("cross-device playback relay", () => {
 
     expect(store.devices).toEqual([]);
     expect(store.lastSyncedAt).toBeNull();
+  });
+
+  it("多人房尚在加入时取消旧接力，避免提前替换队列", async () => {
+    const store = useRelayStore();
+    const deferred = Promise.withResolvers<unknown>();
+    mocks.relay_play_pull.mockReturnValueOnce(deferred.promise);
+    mocks.songsByIds.mockResolvedValueOnce([makeTrack("1001")]);
+    const pending = store.pullAndContinue();
+    multiBusy.value = true;
+    deferred.resolve({
+      data: {
+        resources: [{ id: "1001", type: "SONG" }],
+        currentPlayState: { resourceId: "1001", progress: 33000 },
+      },
+    });
+    const result = await pending;
+    expect(result.ok).toBe(false);
+    expect(mocks.playFrom).not.toHaveBeenCalled();
+    expect(mocks.seek).not.toHaveBeenCalled();
+  });
+
+  it("拉取期间短暂进入又退出房间也应作废原接力", async () => {
+    const store = useRelayStore();
+    const deferred = Promise.withResolvers<unknown>();
+    mocks.relay_play_pull.mockReturnValueOnce(deferred.promise);
+    mocks.songsByIds.mockResolvedValue([makeTrack("1001")]);
+    const pending = store.pullAndContinue();
+    multiBusy.value = true;
+    await nextTick();
+    multiBusy.value = false;
+    deferred.resolve({ data: { resources: [{ id: "1001", type: "SONG" }] } });
+    expect((await pending).ok).toBe(false);
+    expect(mocks.playFrom).not.toHaveBeenCalled();
+    expect(store.pulling).toBe(false);
+  });
+
+  it("较早返回的关闭配置不会被迟到的旧配置重新打开", async () => {
+    const { netease } = await import("@/apis/netease");
+    const store = useRelayStore();
+    const old = Promise.withResolvers<{ data: { enable: boolean } }>();
+    vi.mocked(netease.relay_config_get)
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce({ data: { enable: false } });
+    const pending = store.fetchConfig();
+    await store.fetchConfig();
+    expect(store.serverConfig.enable).toBe(false);
+    old.resolve({ data: { enable: true } });
+    await pending;
+    expect(store.serverConfig.enable).toBe(false);
   });
 });

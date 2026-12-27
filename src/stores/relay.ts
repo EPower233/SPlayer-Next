@@ -200,6 +200,7 @@ export const useRelayStore = defineStore(
     let installed = false;
     let requestEpoch = 0;
     let pullToken = 0;
+    let configToken = 0;
     let progressTimer: ReturnType<typeof setInterval> | null = null;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -211,8 +212,12 @@ export const useRelayStore = defineStore(
       return uid != null ? String(uid) : "__logged_in__";
     };
 
-    const isAnyTogetherActive = (): boolean =>
-      useTogetherStore().isActive || useMultiTogetherStore().isActive;
+    /** 入房、在房和离房期间都不能让接力读写播放队列 */
+    const isTogetherOccupied = (): boolean => {
+      const pair = useTogetherStore();
+      const multi = useMultiTogetherStore();
+      return pair.isActive || pair.isBusy || multi.isActive || multi.isBusy;
+    };
 
     const resetAccountState = (): void => {
       requestEpoch++;
@@ -249,7 +254,7 @@ export const useRelayStore = defineStore(
         return false;
       }
       // 一起听进行中时暂停跨端接力上报（对齐 Android PlayContinueHandleImp）
-      if (isAnyTogetherActive()) return false;
+      if (isTogetherOccupied()) return false;
       if (!media.track || media.track.source !== "netease") return false;
       return /^\d+$/.test(media.track.id);
     };
@@ -259,11 +264,13 @@ export const useRelayStore = defineStore(
       const startUserKey = getCurrentUserKey();
       if (startUserKey === null) return;
       const epoch = requestEpoch;
+      const token = ++configToken;
       try {
         const body = await neteaseApi.relay_config_get<{
           data?: Partial<RelayServerConfig>;
         }>();
-        if (epoch !== requestEpoch || getCurrentUserKey() !== startUserKey) return;
+        if (token !== configToken || epoch !== requestEpoch || getCurrentUserKey() !== startUserKey)
+          return;
         if (body?.data) {
           serverConfig.value = {
             enable: body.data.enable ?? true,
@@ -336,7 +343,7 @@ export const useRelayStore = defineStore(
       if (
         startUserKey === null ||
         !serverConfig.value.enable ||
-        isAnyTogetherActive() ||
+        isTogetherOccupied() ||
         !media.track ||
         media.track.source !== "netease" ||
         !/^\d+$/.test(media.track.id)
@@ -417,16 +424,25 @@ export const useRelayStore = defineStore(
       if (startUserKey === null) {
         return { ok: false, error: "请先登录 NCM 账号" };
       }
-      if (isAnyTogetherActive()) {
+      if (isTogetherOccupied()) {
         return { ok: false, error: "请先退出一起听房间再拉取跨端进度" };
       }
       const token = ++pullToken;
       const epoch = requestEpoch;
+      // 即使本轮请求返回前已经退出房间，也不能恢复入房前的接力
+      let interrupted = false;
+      const stopWatchingRoom = watch(
+        isTogetherOccupied,
+        (occupied) => {
+          if (occupied) interrupted = true;
+        },
+        { flush: "sync" },
+      );
       const getAbortReason = (): string | null => {
         if (token !== pullToken || epoch !== requestEpoch || getCurrentUserKey() !== startUserKey) {
           return "账号或拉取状态已变化，已取消本次跨端接力";
         }
-        if (isAnyTogetherActive()) {
+        if (interrupted || isTogetherOccupied()) {
           return "已进入一起听房间，已取消本次跨端接力";
         }
         return null;
@@ -485,6 +501,7 @@ export const useRelayStore = defineStore(
         }
         return { ok: false, error: message };
       } finally {
+        stopWatchingRoom();
         if (token === pullToken) {
           pulling.value = false;
         }

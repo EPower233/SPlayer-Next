@@ -185,6 +185,8 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
   let boundUserId: string | null = null;
   let lastSyncedSongId = "";
   let heartbeatCycleCount = 0;
+  let multiRequestId = 0;
+  let playbackRevision = 0;
 
   /** 读取当前登录账号标识（动态调用 store 以兼容响应式换号与测试 mock） */
   const getCurrentUserId = (): string | null => {
@@ -255,20 +257,25 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     forcePlay = false,
   ): Promise<void> => {
     if (!songId || !/^\d+$/.test(songId)) return;
-    if (localMutedFollow.value && !forcePlay) return;
-    if (!isActiveSessionValid(token, expectedRoomId)) return;
+    const requestId = multiRequestId;
+    const revision = ++playbackRevision;
+    const canSync = (): boolean =>
+      isActiveSessionValid(token, expectedRoomId) &&
+      requestId === multiRequestId &&
+      revision === playbackRevision &&
+      !localMutedFollow.value;
+    if (!canSync()) return;
     const media = useMediaStore();
     const status = useStatusStore();
 
     const sameSong = media.track?.source === "netease" && media.track.id === songId;
     if (!sameSong || lastSyncedSongId !== songId) {
       const tracks = await songsByIds([songId]);
-      if (!isActiveSessionValid(token, expectedRoomId)) return;
-      if (localMutedFollow.value && !forcePlay) return;
+      if (!canSync()) return;
       if (tracks.length === 0) return;
       lastSyncedSongId = songId;
       await player.playNow(tracks[0]);
-      if (!isActiveSessionValid(token, expectedRoomId)) return;
+      if (!canSync()) return;
       if (serverPlayedMs > 1200) {
         await player.seek(serverPlayedMs);
       }
@@ -278,11 +285,11 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     if (status.isPlaying || forcePlay) {
       const localPos = playback.getCurrentTime();
       if (Math.abs(localPos - serverPlayedMs) > DRIFT_SYNC_THRESHOLD_MS) {
-        if (!isActiveSessionValid(token, expectedRoomId)) return;
+        if (!canSync()) return;
         await player.seek(serverPlayedMs);
       }
       if (forcePlay && !status.isPlaying) {
-        if (!isActiveSessionValid(token, expectedRoomId)) return;
+        if (!canSync()) return;
         await player.play();
       }
     }
@@ -310,13 +317,33 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     }
   };
 
+  /** 定时刷新和点歌后的刷新共用同一序号，仅最新请求可以更新播放器并安排下一次心跳 */
+  const refreshMultiHeartbeat = async (token: number, targetRoomId: string): Promise<void> => {
+    if (!isActiveSessionValid(token, targetRoomId)) return;
+    const requestId = ++multiRequestId;
+    const isCurrent = (): boolean =>
+      requestId === multiRequestId && isActiveSessionValid(token, targetRoomId);
+    stopTimers();
+    let delay = DEFAULT_HEARTBEAT_SEC;
+    try {
+      const body = await neteaseApi.together_multi_heartbeat({ roomId: targetRoomId });
+      if (!isCurrent()) return;
+      delay = await applyMultiHeartbeat(body, token, targetRoomId, requestId);
+    } catch (err) {
+      if (isCurrent()) throw err;
+    } finally {
+      if (isCurrent() && delay > 0) scheduleNextHeartbeat(delay, token, targetRoomId);
+    }
+  };
+
   /** 应用一次多人房心跳响应并规划下次心跳 */
   const applyMultiHeartbeat = async (
     body: unknown,
     token: number,
     expectedRoomId: string,
+    requestId: number,
   ): Promise<number> => {
-    if (!isActiveSessionValid(token, expectedRoomId)) return 0;
+    if (requestId !== multiRequestId || !isActiveSessionValid(token, expectedRoomId)) return 0;
     const raw = asRecord(body);
     if (!raw) return DEFAULT_HEARTBEAT_SEC;
     if (Number(raw.code) === TOGETHER_ROOM_ENDED_CODE) {
@@ -344,7 +371,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     if (current) {
       await syncLocalPlayerToServerClock(current.songId, played, token, expectedRoomId);
     }
-    if (!isActiveSessionValid(token, expectedRoomId)) return 0;
+    if (requestId !== multiRequestId || !isActiveSessionValid(token, expectedRoomId)) return 0;
 
     const nextSec = Math.max(
       3,
@@ -414,12 +441,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       const currentMode = mode.value;
       try {
         if (currentMode === "multi") {
-          const res = await neteaseApi.together_multi_heartbeat({ roomId: targetRoomId });
-          if (!isActiveSessionValid(token, targetRoomId)) return;
-          const next = await applyMultiHeartbeat(res, token, targetRoomId);
-          if (next > 0 && isActiveSessionValid(token, targetRoomId)) {
-            scheduleNextHeartbeat(next, token, targetRoomId);
-          }
+          await refreshMultiHeartbeat(token, targetRoomId);
         } else if (currentMode === "follow") {
           const media = useMediaStore();
           const status = useStatusStore();
@@ -441,7 +463,8 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
           handleRoomEnded(currentMode);
           return;
         }
-        scheduleNextHeartbeat(DEFAULT_HEARTBEAT_SEC, token, targetRoomId);
+        if (currentMode === "follow")
+          scheduleNextHeartbeat(DEFAULT_HEARTBEAT_SEC, token, targetRoomId);
       }
     }, delaySec * 1000);
   };
@@ -500,11 +523,8 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       roomId.value = newRoomId;
       creatorId.value = String(useUserStore().profile?.userId ?? "");
       state.value = "active";
-      const hb = await neteaseApi.together_multi_heartbeat({ roomId: newRoomId });
+      await refreshMultiHeartbeat(token, newRoomId);
       if (!isActiveSessionValid(token, newRoomId)) return false;
-      const nextSec = await applyMultiHeartbeat(hb, token, newRoomId);
-      if (!isActiveSessionValid(token, newRoomId)) return false;
-      if (nextSec > 0) scheduleNextHeartbeat(nextSec, token, newRoomId);
       toast.success("已创建多人一起听房间");
       return true;
     } catch (err) {
@@ -550,11 +570,8 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       }
       roomId.value = targetRoomId;
       state.value = "active";
-      const hb = await neteaseApi.together_multi_heartbeat({ roomId: targetRoomId });
+      await refreshMultiHeartbeat(token, targetRoomId);
       if (!isActiveSessionValid(token, targetRoomId)) return false;
-      const nextSec = await applyMultiHeartbeat(hb, token, targetRoomId);
-      if (!isActiveSessionValid(token, targetRoomId)) return false;
-      if (nextSec > 0) scheduleNextHeartbeat(nextSec, token, targetRoomId);
       toast.success("已加入多人一起听房间");
       return true;
     } catch (err) {
@@ -680,10 +697,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
         operate,
       });
       if (!isActiveSessionValid(token, targetRoomId)) return false;
-      const hb = await neteaseApi.together_multi_heartbeat({ roomId: targetRoomId });
-      if (isActiveSessionValid(token, targetRoomId)) {
-        await applyMultiHeartbeat(hb, token, targetRoomId);
-      }
+      await refreshMultiHeartbeat(token, targetRoomId);
       return isActiveSessionValid(token, targetRoomId);
     } catch (err) {
       if (!isActiveSessionValid(token, targetRoomId)) return false;

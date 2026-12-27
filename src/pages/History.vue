@@ -44,7 +44,8 @@ const cloudSubTabs = computed(() => [
 const cloudSongs = shallowRef<Track[]>([]);
 const cloudPlaylists = shallowRef<CoverItem[]>([]);
 const cloudAlbums = shallowRef<CoverItem[]>([]);
-const cloudLoading = ref(false);
+const pendingCloud = reactive(new Set<CloudRecordType>());
+const cloudLoading = computed(() => pendingCloud.has(cloudType.value));
 const cloudLoaded = reactive<Record<CloudRecordType, boolean>>({
   songs: false,
   playlists: false,
@@ -71,7 +72,7 @@ const resetCloudRecords = (): void => {
   cloudLoaded.songs = false;
   cloudLoaded.playlists = false;
   cloudLoaded.albums = false;
-  cloudLoading.value = false;
+  pendingCloud.clear();
 };
 
 const loadCloudRecords = async (type: CloudRecordType = cloudType.value, force = false) => {
@@ -80,7 +81,7 @@ const loadCloudRecords = async (type: CloudRecordType = cloudType.value, force =
   if (!force && cloudLoaded[type]) return;
   const epoch = cloudAccountEpoch;
   const token = ++cloudReqTokens[type];
-  cloudLoading.value = true;
+  pendingCloud.add(type);
   try {
     if (type === "songs") {
       const songs = await fetchCloudRecentSongs(100);
@@ -125,7 +126,7 @@ const loadCloudRecords = async (type: CloudRecordType = cloudType.value, force =
     toast.error(err instanceof Error ? err.message : String(err));
   } finally {
     if (epoch === cloudAccountEpoch && token === cloudReqTokens[type]) {
-      cloudLoading.value = false;
+      pendingCloud.delete(type);
     }
   }
 };
@@ -169,6 +170,15 @@ const handlePlayAll = (): void => {
 
 const clearConfirmOpen = ref(false);
 
+/** 清空操作仅对打开确认框时的账号和分类有效 */
+watch(
+  [currentCloudAccountKey, activeScope, cloudType],
+  () => {
+    clearConfirmOpen.value = false;
+  },
+  { flush: "sync" },
+);
+
 /** 更多菜单 */
 const moreMenuItems = computed<DropdownMenuItem[]>(() => [
   ...(activeScope.value === "cloud"
@@ -187,6 +197,7 @@ const handleMoreMenu = (key: string): void => {
 };
 
 const handleClear = async (): Promise<void> => {
+  if (!clearConfirmOpen.value) return;
   clearConfirmOpen.value = false;
   if (activeScope.value === "local") {
     history.clear();
@@ -204,6 +215,10 @@ const handleClear = async (): Promise<void> => {
   try {
     await clearCloudRecentRecords(typeMap[targetType]);
     if (epoch !== cloudAccountEpoch || currentCloudAccountKey.value !== accountKey) return;
+    // 作废清空完成前发出的刷新请求，防止旧记录回填
+    cloudReqTokens[targetType]++;
+    pendingCloud.delete(targetType);
+    cloudLoaded[targetType] = true;
     if (targetType === "songs") cloudSongs.value = [];
     else if (targetType === "playlists") cloudPlaylists.value = [];
     else cloudAlbums.value = [];

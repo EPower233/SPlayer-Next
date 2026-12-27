@@ -359,4 +359,63 @@ describe("multi-user & follow listen together", () => {
     expect(store.isActive).toBe(true);
     await store.leaveRoom();
   });
+
+  it("点歌或切歌后，旧的定时心跳不能把播放切回上一首", async () => {
+    vi.useFakeTimers();
+    const store = useMultiTogetherStore();
+    const oldBeat = Promise.withResolvers<unknown>();
+    const beat = (songId: number) => ({
+      code: 200,
+      data: {
+        playSong: { songId, songInfo: { id: songId, name: String(songId) } },
+        heartBeatDuration: 3,
+      },
+    });
+    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200 });
+    mocks.together_multi_heartbeat
+      .mockResolvedValueOnce({ code: 200, data: { heartBeatDuration: 3 } })
+      .mockReturnValueOnce(oldBeat.promise)
+      .mockResolvedValueOnce(beat(222));
+    mocks.songsByIds.mockImplementation(async ([id]: string[]) => [makeTrack(id)]);
+    await store.joinMultiRoom("room-order");
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(mocks.together_multi_heartbeat).toHaveBeenCalledTimes(2);
+    await store.operateMultiSong("111", 4);
+    expect(store.currentSong?.songId).toBe("222");
+    oldBeat.resolve(beat(111));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.currentSong?.songId).toBe("222");
+    expect(mocks.playNow).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(mocks.together_multi_heartbeat).toHaveBeenCalledTimes(4);
+    await store.leaveRoom();
+  });
+
+  it("同房新心跳已切换歌曲时，之前未完成的取歌不能再播放", async () => {
+    vi.useFakeTimers();
+    const store = useMultiTogetherStore();
+    const oldSong = Promise.withResolvers<Track[]>();
+    const beat = (songId: number) => ({
+      code: 200,
+      data: {
+        playSong: { songId, songInfo: { id: songId, name: String(songId) } },
+        heartBeatDuration: 3,
+      },
+    });
+    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200 });
+    mocks.together_multi_heartbeat
+      .mockResolvedValueOnce({ code: 200, data: { heartBeatDuration: 3 } })
+      .mockResolvedValueOnce(beat(111))
+      .mockResolvedValueOnce(beat(222));
+    mocks.songsByIds.mockReturnValueOnce(oldSong.promise).mockResolvedValueOnce([makeTrack("222")]);
+    await store.joinMultiRoom("room-order-songs");
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(mocks.songsByIds).toHaveBeenCalledTimes(1);
+    await store.operateMultiSong("111", 4);
+    oldSong.resolve([makeTrack("111")]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.playNow).toHaveBeenCalledTimes(1);
+    expect(mocks.playNow).toHaveBeenCalledWith(expect.objectContaining({ id: "222" }));
+    await store.leaveRoom();
+  });
 });

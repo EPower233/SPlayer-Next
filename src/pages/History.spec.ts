@@ -45,7 +45,18 @@ const mountHistory = () =>
     global: {
       plugins: [createI18n({ legacy: false, missingWarn: false, fallbackWarn: false })],
       config: { warnHandler: () => {} },
-      stubs: { STabs: true },
+      stubs: {
+        STabs: true,
+        SDropdownMenu: true,
+        SDialog: {
+          props: ["open"],
+          template: '<div v-if="open"><slot name="footer" :close="() => {}"/></div>',
+        },
+        SButton: {
+          props: ["type"],
+          template: "<button :id=\"type==='error' ? 'confirm-clear' : undefined\" />",
+        },
+      },
     },
   });
 
@@ -95,5 +106,39 @@ describe("History cloud account isolation", () => {
     req1.resolve([makeTrack("1", "account-1")]);
     await flushPromises();
     expect(w.get("#songs").text()).toBe("account-2");
+  });
+
+  it("云端清空请求成功后，迟到的刷新结果不能恢复旧历史", async () => {
+    const w = mountHistory();
+    w.findComponent({ name: "STabs" }).vm.$emit("update:modelValue", "cloud");
+    await flushPromises();
+    expect(w.get("#songs").text()).toBe("account-1");
+    const delayed = Promise.withResolvers<Track[]>();
+    fetchCloudRecentSongsMock.mockReturnValueOnce(delayed.promise);
+    const menu = w.findComponent({ name: "SDropdownMenu" });
+    menu.vm.$emit("select", "refresh");
+    await flushPromises();
+    menu.vm.$emit("select", "clear");
+    await flushPromises();
+    await w.get("#confirm-clear").trigger("click");
+    await flushPromises();
+    expect(w.find("#songs").exists()).toBe(false);
+    delayed.resolve([makeTrack("1", "stale")]);
+    await flushPromises();
+    expect(w.find("#songs").exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("云端清空确认不可沿用到下一个账号", async () => {
+    const w = mountHistory();
+    w.findComponent({ name: "STabs" }).vm.$emit("update:modelValue", "cloud");
+    await flushPromises();
+    w.findComponent({ name: "SDropdownMenu" }).vm.$emit("select", "clear");
+    await flushPromises();
+    expect(w.find("#confirm-clear").exists()).toBe(true);
+    user.profile = { userId: 2 };
+    await flushPromises();
+    expect(w.find("#confirm-clear").exists()).toBe(false);
+    w.unmount();
   });
 });

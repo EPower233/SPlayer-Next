@@ -11,7 +11,9 @@ const together = useTogetherStore();
 const multiTogether = useMultiTogetherStore();
 const user = useUserStore();
 
-const anyTogetherActive = computed(() => together.isActive || multiTogether.isActive);
+const togetherOccupied = computed(
+  () => together.isActive || together.isBusy || multiTogether.isActive || multiTogether.isBusy,
+);
 
 watch(
   () => relay.dialogOpen,
@@ -67,7 +69,7 @@ const lastSyncLabel = computed(() => {
     <div v-else class="flex flex-col gap-4">
       <!-- 一起听冲突提示 -->
       <div
-        v-if="anyTogetherActive"
+        v-if="togetherOccupied"
         class="rounded-lg bg-amber-500/12 px-3 py-2 text-xs text-amber-600 dark:text-amber-400"
       >
         {{ t("relay.pausedDuringTogether") }}
@@ -93,7 +95,7 @@ const lastSyncLabel = computed(() => {
           type="primary"
           round
           :loading="relay.pulling"
-          :disabled="anyTogetherActive"
+          :disabled="togetherOccupied"
           @click="handlePull()"
         >
           <template #icon><IconLucideCloudDownload /></template>
@@ -103,7 +105,7 @@ const lastSyncLabel = computed(() => {
           variant="secondary"
           round
           :loading="relay.submitting"
-          :disabled="anyTogetherActive"
+          :disabled="togetherOccupied"
           @click="handlePushNow"
         >
           <template #icon><IconLucideCloudUpload /></template>
@@ -152,7 +154,7 @@ const lastSyncLabel = computed(() => {
                 size="small"
                 variant="secondary"
                 :loading="relay.pulling"
-                :disabled="anyTogetherActive"
+                :disabled="togetherOccupied"
                 @click="handlePull(device.id)"
               >
                 {{ t("relay.continueFromDevice") }}
