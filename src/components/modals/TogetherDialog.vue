@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * NCM 双人一起听（Listen Together）管理对话框
+ * NCM 一起听管理对话框
  */
 
 import {
@@ -88,6 +88,7 @@ const createDisabledHint = computed(() => {
 watch(
   () => props.open,
   (open) => {
+    multiTogether.lastError = "";
     if (open) {
       void together.probeExistingRoom();
     } else {
@@ -97,11 +98,15 @@ watch(
   },
 );
 
+/** 接回双人房前清除其他模式的错误 */
 const onResumeExisting = async (): Promise<void> => {
+  multiTogether.lastError = "";
   await together.resumeExistingRoom();
 };
 
+/** 创建双人房前清除其他模式的错误 */
 const onCreate = async (): Promise<void> => {
+  multiTogether.lastError = "";
   await together.createRoom();
 };
 
@@ -113,11 +118,13 @@ const onCreateFollow = async (): Promise<void> => {
   await multiTogether.createFollowRoom();
 };
 
+/** 按解析出的邀请类型加入对应房间 */
 const onJoin = async (): Promise<void> => {
   const invite = parsedInvite.value;
   if (!invite) return;
   let ok = false;
   if (invite.kind === "double") {
+    multiTogether.lastError = "";
     ok = await together.joinFromText(inviteInput.value);
   } else if (invite.kind === "multi") {
     ok = await multiTogether.joinMultiRoom(invite.roomId, invite.inviterId);
@@ -621,6 +628,9 @@ const onInviteContact = async (peerId: string): Promise<void> => {
 
       <!-- 空闲状态：创建或加入 -->
       <template v-else>
+        <div v-if="multiTogether.lastError" role="alert" class="text-sm text-error break-words">
+          {{ multiTogether.lastError }}
+        </div>
         <!-- 检测到账号在其它端已有未结束房间 -->
         <SCard v-if="together.existingRoom" variant="primary" class="p-3.5 flex flex-col gap-2.5">
           <div class="flex items-center justify-between gap-2">

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { API_DOMAIN, OS_MAP } from "../core/config";
 import type { RequestFn } from "../core/types";
+import { follow_listen_create } from "./follow_listen";
 import {
   TOGETHER_MODULE_NAMES,
   togetherModules,
@@ -23,6 +24,42 @@ import { buildTogetherShareLink, parseTogetherInvite } from "@shared/types/toget
 
 const makeRequestMock = () =>
   vi.fn<RequestFn>().mockResolvedValue({ status: 200, body: { code: 200 }, cookie: [] });
+
+describe("NCM 跟听建房请求", () => {
+  it("使用初始播放列表 JSON 和数字歌曲 ID，不自动重试创建请求", async () => {
+    const request = makeRequestMock();
+    await follow_listen_create({ songId: "22", songIds: ["11", "bad", "22"] }, request);
+    expect(request).toHaveBeenCalledWith(
+      "/api/follow/listen/create/room",
+      {
+        roomTitle: "一起听歌",
+        roomType: "NORMAL",
+        initPlaylist: JSON.stringify({
+          mode: "ORDER_LOOP",
+          playingSongId: 22,
+          originSongIds: [11, 22],
+          playSongIds: [11, 22],
+          playlistId: 0,
+        }),
+      },
+      expect.objectContaining({ retry: false }),
+    );
+  });
+
+  it("超长列表中保留起播曲目及前后曲目，当前歌曲不在队列中时补入", async () => {
+    const request = makeRequestMock();
+    const songIds = Array.from({ length: 2100 }, (_, i) => String(i + 1));
+    await follow_listen_create({ songId: "1501", songIds }, request);
+    await follow_listen_create({ songId: "3000", songIds }, request);
+    const lists = request.mock.calls.map(([, data]) => JSON.parse(String(data?.initPlaylist)));
+    expect(lists[0].playSongIds).toHaveLength(1000);
+    expect(lists[0].playSongIds[500]).toBe(1501);
+    expect(lists[1].playSongIds[0]).toBe(3000);
+    expect(lists[1].originSongIds).toEqual(lists[1].playSongIds);
+    await expect(follow_listen_create({ songId: "0" }, request)).rejects.toThrow();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe("listen_together NCM eapi modules", () => {
   it("导出全部 15 个一起听接口模块", () => {

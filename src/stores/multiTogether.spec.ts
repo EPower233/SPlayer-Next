@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   pause: vi.fn().mockResolvedValue(undefined),
   play: vi.fn().mockResolvedValue(undefined),
   mediaTrack: null as Track | null,
+  queue: [] as Track[],
   currentPos: 0,
 }));
 
@@ -81,7 +82,7 @@ vi.mock("@/stores/media", () => ({
 }));
 
 vi.mock("@/stores/queue", () => ({
-  queue: { value: [] as Track[] },
+  queue: { value: mocks.queue },
 }));
 
 vi.mock("@/services/playback", () => ({
@@ -114,8 +115,13 @@ describe("multi-user & follow listen together", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
+    mocks.together_multi_heartbeat.mockReset();
+    mocks.together_multi_ack.mockReset();
+    mocks.follow_listen_join.mockReset();
+    mocks.follow_listen_create.mockReset();
     userId.value = 10001;
     mocks.mediaTrack = makeTrack("26092806");
+    mocks.queue.length = 0;
     mocks.currentPos = 0;
   });
 
@@ -152,9 +158,167 @@ describe("multi-user & follow listen together", () => {
     });
   });
 
+  it.each([{ roomId: "room_1" }, { multiRoomInfoDTO: { roomId: "room_1" } }])(
+    "创建多人房读取 multiLtRoomSnapshot 内的房号 %o",
+    async (snapshot) => {
+      const store = useMultiTogetherStore();
+      mocks.together_multi_create.mockResolvedValueOnce({
+        code: 200,
+        message: "",
+        data: { success: true, multiLtRoomSnapshot: snapshot },
+      });
+      mocks.together_multi_heartbeat.mockResolvedValueOnce({ code: 200, data: {} });
+      expect(await store.createMultiRoom()).toBe(true);
+      expect(store.roomId).toBe("room_1");
+      expect(mocks.together_multi_heartbeat).toHaveBeenCalledWith({ roomId: "room_1" });
+      expect(mocks.together_multi_create).toHaveBeenCalledTimes(1);
+      await store.leaveRoom();
+    },
+  );
+
+  it("独立发起好友房时从起播曲目开始提交至多五首歌，使用当前毫秒进度", async () => {
+    const store = useMultiTogetherStore();
+    mocks.mediaTrack = makeTrack("2");
+    mocks.currentPos = 1250;
+    mocks.queue.push(...["1", "2", "3", "4", "5", "6", "7"].map(makeTrack));
+    mocks.together_multi_create.mockResolvedValueOnce({ code: 200, data: { roomId: "room_2" } });
+    mocks.together_multi_heartbeat.mockResolvedValueOnce({ code: 200, data: {} });
+    expect(await store.createMultiRoom()).toBe(true);
+    expect(mocks.together_multi_create).toHaveBeenCalledWith({
+      type: 1,
+      from: "LISTEN_TOGETHER",
+      songId: "2",
+      playedTime: 1250,
+      nextSongIds: ["2", "3", "4", "5", "6"],
+    });
+    await store.leaveRoom();
+  });
+
+  it("多人建房拒绝时保留业务错误，不接管已有房间或启动心跳", async () => {
+    const store = useMultiTogetherStore();
+    mocks.together_multi_create.mockResolvedValueOnce({
+      code: 200,
+      message: "",
+      data: {
+        success: false,
+        failedMessage: "请先退出当前房间",
+        existRoomId: "previous",
+        multiLtRoomSnapshot: { roomId: "previous" },
+      },
+    });
+    expect(await store.createMultiRoom()).toBe(false);
+    expect(store.lastError).toBe("请先退出当前房间");
+    expect(store.roomId).toBe("");
+    expect(mocks.together_multi_heartbeat).not.toHaveBeenCalled();
+    expect(mocks.together_multi_exit).not.toHaveBeenCalled();
+  });
+
+  it("跟听建房只上传 NCM 曲库队列，保留当前曲目和播放顺序", async () => {
+    const store = useMultiTogetherStore();
+    mocks.queue.push(
+      makeTrack("71"),
+      { ...makeTrack("72"), cloud: true },
+      makeTrack("26092806"),
+      makeTrack("bad"),
+      makeTrack("73"),
+    );
+    mocks.follow_listen_create.mockResolvedValueOnce({
+      code: 200,
+      data: { roomInfo: { roomId: "follow_1" } },
+    });
+    expect(await store.createFollowRoom()).toBe(true);
+    expect(mocks.follow_listen_create).toHaveBeenCalledWith({
+      roomTitle: "一起听歌",
+      roomType: "NORMAL",
+      songId: "26092806",
+      songIds: ["71", "26092806", "73"],
+    });
+    expect(store.roomId).toBe("follow_1");
+    await store.leaveRoom();
+  });
+
+  it("跟听创建被过滤或缺少房号时必须给出非空提示", async () => {
+    const store = useMultiTogetherStore();
+    mocks.follow_listen_create
+      .mockResolvedValueOnce({
+        code: 200,
+        message: "",
+        data: {
+          hintType: "MESSAGE_FILTER",
+          bizFilterMessage: "暂时无法创建",
+          roomInfo: { roomId: "old" },
+        },
+      })
+      .mockResolvedValueOnce({ code: 200, message: "", data: { roomInfo: null } });
+    expect(await store.createFollowRoom()).toBe(false);
+    expect(store.lastError).toBe("暂时无法创建");
+    expect(await store.createFollowRoom()).toBe(false);
+    expect(store.lastError).toContain("跟听");
+    expect(store.state).toBe("idle");
+    expect(mocks.follow_listen_heartbeat).not.toHaveBeenCalled();
+  });
+
+  it("首次心跳超时保留已创建的房间，只重试心跳，不重复创建", async () => {
+    vi.useFakeTimers();
+    const store = useMultiTogetherStore();
+    mocks.together_multi_create.mockResolvedValueOnce({ code: 200, data: { roomId: "room_1" } });
+    mocks.together_multi_heartbeat
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce({ code: 200, data: {} });
+    expect(await store.createMultiRoom()).toBe(true);
+    expect(store.isActive).toBe(true);
+    expect(await store.createMultiRoom()).toBe(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(mocks.together_multi_heartbeat).toHaveBeenCalledTimes(2);
+    expect(mocks.together_multi_create).toHaveBeenCalledTimes(1);
+    await store.leaveRoom();
+  });
+
+  it("拒绝入房或返回非目标房间时，不启动任何心跳", async () => {
+    const store = useMultiTogetherStore();
+    mocks.together_multi_ack.mockResolvedValueOnce({
+      code: 200,
+      data: { success: false, existRoomId: "old" },
+    });
+    mocks.follow_listen_join.mockResolvedValueOnce({
+      code: 200,
+      data: { roomInfo: { roomId: "other" } },
+    });
+    expect(await store.joinMultiRoom("new")).toBe(false);
+    expect(store.lastError).toContain("其他房间");
+    expect(await store.joinFollowRoom("new")).toBe(false);
+    expect(store.state).toBe("idle");
+    expect(mocks.together_multi_heartbeat).not.toHaveBeenCalled();
+    expect(mocks.follow_listen_heartbeat).not.toHaveBeenCalled();
+  });
+
+  it("跟听建房的异常响应保留业务原因，切换账号后清空", async () => {
+    const store = useMultiTogetherStore();
+    mocks.follow_listen_create.mockRejectedValueOnce({
+      status: 400,
+      body: {
+        code: 400,
+        message: "",
+        data: { errorMsg: { isFailure: true, message: "暂无权限" } },
+      },
+    });
+    expect(await store.createFollowRoom()).toBe(false);
+    expect(store.lastError).toBe("暂无权限");
+    userId.value++;
+    await nextTick();
+    expect(store.lastError).toBe("");
+  });
+
+  it("无可用歌曲时不发送跟听创建请求", async () => {
+    const store = useMultiTogetherStore();
+    mocks.mediaTrack = null;
+    expect(await store.createFollowRoom()).toBe(false);
+    expect(mocks.follow_listen_create).not.toHaveBeenCalled();
+  });
+
   it("加入多人房后按服务端时钟自动切歌对齐进度，支持点歌台操作、本地暂停隔离与房间聊天", async () => {
     const store = useMultiTogetherStore();
-    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200 });
+    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200, data: { success: true } });
     mocks.together_multi_heartbeat.mockResolvedValue({
       code: 200,
       data: {
@@ -224,9 +388,12 @@ describe("multi-user & follow listen together", () => {
     });
   });
 
-  it("支持创建/加入跟听房（isFLT）并向房主推歌", async () => {
+  it("支持加入跟听房（isFLT）并向房主推歌", async () => {
     const store = useMultiTogetherStore();
-    mocks.follow_listen_join.mockResolvedValueOnce({ code: 200 });
+    mocks.follow_listen_join.mockResolvedValueOnce({
+      code: 200,
+      data: { roomInfo: { roomId: "flt_room_1" } },
+    });
     mocks.follow_listen_heartbeat.mockResolvedValueOnce({
       code: 200,
       data: { songId: "999999", progress: 15_000, members: [{ userId: 20002, nickname: "房主" }] },
@@ -254,7 +421,7 @@ describe("multi-user & follow listen together", () => {
     const store = useMultiTogetherStore();
     const song = Promise.withResolvers<Track[]>();
     const started = Promise.withResolvers<void>();
-    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200 });
+    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200, data: { success: true } });
     mocks.together_multi_heartbeat.mockResolvedValueOnce({
       code: 200,
       data: {
@@ -280,7 +447,7 @@ describe("multi-user & follow listen together", () => {
   it("切换账号后立即清理原房间会话并停止后续心跳", async () => {
     vi.useFakeTimers();
     const store = useMultiTogetherStore();
-    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200 });
+    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200, data: { success: true } });
     mocks.together_multi_heartbeat.mockResolvedValue({ code: 200, data: { heartBeatDuration: 3 } });
 
     await store.joinMultiRoom("room-acct-a");
@@ -303,7 +470,7 @@ describe("multi-user & follow listen together", () => {
 
     // 多人房 488
     const store = useMultiTogetherStore();
-    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200 });
+    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200, data: { success: true } });
     mocks.together_multi_heartbeat
       .mockResolvedValueOnce({ code: 200, data: { heartBeatDuration: 3 } })
       .mockRejectedValueOnce(new NeteaseApiError("ended", 488, { code: 488 }));
@@ -316,7 +483,10 @@ describe("multi-user & follow listen together", () => {
     expect(mocks.together_multi_heartbeat).toHaveBeenCalledTimes(2);
 
     // 跟听房 488
-    mocks.follow_listen_join.mockResolvedValueOnce({ code: 200 });
+    mocks.follow_listen_join.mockResolvedValueOnce({
+      code: 200,
+      data: { roomInfo: { roomId: "room-follow-488" } },
+    });
     mocks.follow_listen_heartbeat
       .mockResolvedValueOnce({ code: 200, data: {} })
       .mockRejectedValueOnce(new NeteaseApiError("ended", 488, { code: 488 }));
@@ -334,7 +504,7 @@ describe("multi-user & follow listen together", () => {
     const hbAStarted = Promise.withResolvers<void>();
     const exitA = Promise.withResolvers<unknown>();
 
-    mocks.together_multi_ack.mockResolvedValue({ code: 200 });
+    mocks.together_multi_ack.mockResolvedValue({ code: 200, data: { success: true } });
     mocks.together_multi_heartbeat
       .mockImplementationOnce(() => {
         hbAStarted.resolve();
@@ -371,7 +541,7 @@ describe("multi-user & follow listen together", () => {
         heartBeatDuration: 3,
       },
     });
-    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200 });
+    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200, data: { success: true } });
     mocks.together_multi_heartbeat
       .mockResolvedValueOnce({ code: 200, data: { heartBeatDuration: 3 } })
       .mockReturnValueOnce(oldBeat.promise)
@@ -402,7 +572,7 @@ describe("multi-user & follow listen together", () => {
         heartBeatDuration: 3,
       },
     });
-    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200 });
+    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200, data: { success: true } });
     mocks.together_multi_heartbeat
       .mockResolvedValueOnce({ code: 200, data: { heartBeatDuration: 3 } })
       .mockResolvedValueOnce(beat(111))

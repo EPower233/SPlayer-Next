@@ -3,6 +3,7 @@
  * 对齐 Android 9.6.48 `/api/follow/listen/*` 协议，写接口禁用自动重试
  */
 
+import { isValidTogetherSongId, TOGETHER_SONGS_MAX } from "@shared/types/together";
 import { API_DOMAIN } from "../core/config";
 import { createAndroidOption, type Query } from "../core/option";
 import type { RequestOptions } from "../core/request";
@@ -14,18 +15,36 @@ const createFollowOption = (query: Query, retry?: false): RequestOptions => ({
   ...(retry === false ? { retry: false } : {}),
 });
 
-/** 创建跟听房间 */
-export const follow_listen_create: NeteaseModule = (query, request) =>
-  request(
+/** 按实际播放顺序构造跟听初始歌单，截断长队列时保留当前曲目 */
+export const follow_listen_create: NeteaseModule = async (query, request) => {
+  const current = String(query.songId ?? "");
+  if (!isValidTogetherSongId(current)) throw new Error("跟听需要有效的 NCM 起播歌曲");
+  const ids = Array.isArray(query.songIds)
+    ? query.songIds.map(String).filter(isValidTogetherSongId)
+    : [];
+  const index = ids.indexOf(current);
+  if (index < 0) ids.unshift(current);
+  const start = Math.max(
+    0,
+    Math.min(index - TOGETHER_SONGS_MAX / 2, ids.length - TOGETHER_SONGS_MAX),
+  );
+  const songIds = ids.slice(start, start + TOGETHER_SONGS_MAX).map(Number);
+  return request(
     "/api/follow/listen/create/room",
     {
       roomTitle: String(query.roomTitle ?? "一起听歌"),
       roomType: String(query.roomType ?? "NORMAL"),
-      ...(query.songId ? { songId: String(query.songId) } : {}),
-      ...(query.playlistId ? { playlistId: String(query.playlistId) } : {}),
+      initPlaylist: JSON.stringify({
+        mode: "ORDER_LOOP",
+        playingSongId: Number(current),
+        originSongIds: songIds,
+        playSongIds: songIds,
+        playlistId: 0,
+      }),
     },
     createFollowOption(query, false),
   );
+};
 
 /** 加入跟听房间 */
 export const follow_listen_join: NeteaseModule = (query, request) =>

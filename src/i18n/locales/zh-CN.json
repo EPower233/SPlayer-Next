@@ -2783,7 +2783,7 @@
     "leaveFailed": "未能确认退出，正在重新同步原房间，请稍后重试",
     "activeHint": "播放、暂停、切歌、拖动进度与更换歌单将与好友双向同步（仅支持 NCM 曲库歌曲，云盘及其他音源将自动跳过）；关闭此窗口不会退出房间",
     "createTitle": "发起一起听",
-    "createDesc": "使用当前播放队列中的 NCM 曲库歌曲创建双人一起听房间（云盘及本地/其他平台音源不支持一起听）",
+    "createDesc": "使用当前队列中的 NCM 曲库歌曲建房，自动跳过云盘、本地和其他平台的歌曲",
     "needNcmTrack": "当前播放队列中需要至少一首 NCM 曲库歌曲才能创建房间",
     "exitFmToCreate": "请先退出私人 FM，播放普通队列中的 NCM 歌曲后再创建房间",
     "switchTitle": "切换一起听房间？",
@@ -2797,7 +2797,7 @@
     "resolveFailed": "未能解析双人邀请，请重试或粘贴完整链接。",
     "joinPlaceholder": "粘贴一起听邀请链接，或直接粘贴官方 App 复制的整段分享文字",
     "parsedRoom": "已识别房间：{roomId}",
-    "invalidLink": "未识别到有效的双人一起听邀请链接（暂不支持多人房与跟听链接）",
+    "invalidLink": "未识别到有效的一起听邀请链接",
     "cannotJoinSelf": "不能加入自己发起的房间",
     "pasteFromClipboard": "从剪贴板粘贴",
     "joinAction": "加入房间",
@@ -2837,7 +2837,11 @@
       "skippedGeneric": "已自动跳过 {count} 首不支持一起听的曲目",
       "personalFm": "一起听进行中不支持私人 FM，请先退出一起听"
     },
+    "roomConflict": "NCM 显示你已在其他房间，请先确认当前房间是否已结束",
+    "joinRejected": "NCM 未确认入房，请检查邀请或当前房间状态",
+    "syncRetry": "已进入房间，首次同步失败，正在重试",
     "multi": {
+      "createFailed": "NCM 未确认创建多人房，请检查当前房间状态",
       "badge": "多人一起听",
       "inRoom": "多人一起听进行中",
       "createAction": "创建多人房",
@@ -2851,6 +2855,7 @@
       "chatPlaceholder": "在房间发条弹幕/文字（Enter 发送）"
     },
     "follow": {
+      "createFailed": "NCM 未确认创建跟听房，请检查当前房间状态",
       "badge": "跟听房间",
       "inRoom": "跟听模式进行中",
       "createAction": "创建跟听房",

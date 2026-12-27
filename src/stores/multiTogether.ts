@@ -13,6 +13,7 @@ import {
   buildFollowTogetherShareLink,
   buildMultiTogetherShareLink,
   isTogetherEligibleTrack,
+  isValidTogetherRoomId,
   type TogetherMember,
 } from "@shared/types/together";
 import { netease as neteaseApi } from "@/apis/netease";
@@ -25,6 +26,7 @@ import * as queue from "@/stores/queue";
 import * as playback from "@/services/playback";
 import * as player from "@/core/player";
 import { toast } from "@/composables/useToast";
+import i18n from "@/i18n";
 
 /** 多人/跟听会话类型 */
 export type ExtendedTogetherMode = "multi" | "follow";
@@ -62,6 +64,56 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
+/** 优先使用业务层的拒绝原因，忽略 NCM 常见的空白顶层消息 */
+const roomFailureMessage = (body: unknown, fallback: string): string => {
+  const raw = asRecord(body);
+  const data = asRecord(raw?.data) ?? raw;
+  const reasons = [
+    data?.failedMessage,
+    data?.bizFilterMessage,
+    asRecord(data?.errorMsg)?.message,
+    data?.message,
+    raw?.message,
+    raw?.msg,
+  ];
+  for (const reason of reasons) {
+    if (typeof reason === "string" && reason.trim()) return reason.trim();
+  }
+  if (typeof data?.existRoomId === "string" && data.existRoomId.trim()) {
+    return i18n.global.t("together.roomConflict");
+  }
+  return fallback;
+};
+
+/** 创建和加入共用业务确认，禁止把冲突房号当成新房号 */
+const confirmRoom = (body: unknown, mode: ExtendedTogetherMode, target?: string): string => {
+  const raw = asRecord(body);
+  const data = asRecord(raw?.data) ?? raw;
+  const snapshot = mode === "multi" ? asRecord(data?.multiLtRoomSnapshot) : null;
+  const id =
+    snapshot?.roomId ??
+    asRecord(snapshot?.multiRoomInfoDTO)?.roomId ??
+    data?.roomId ??
+    asRecord(data?.roomInfo)?.roomId;
+  const roomId = typeof id === "string" || typeof id === "number" ? String(id).trim() : "";
+  const rejected =
+    Number(raw?.code) !== 200 ||
+    data?.success === false ||
+    data?.hintType === "MESSAGE_FILTER" ||
+    asRecord(data?.errorMsg)?.isFailure === true;
+  if (!rejected) {
+    if (isValidTogetherRoomId(roomId) && (!target || target === roomId)) return roomId;
+    if (target && mode === "multi" && data?.success === true && id == null) return target;
+  }
+  const t = i18n.global.t;
+  const fallback = target
+    ? t("together.joinRejected")
+    : mode === "multi"
+      ? t("together.multi.createFailed")
+      : t("together.follow.createFailed");
+  throw new Error(roomFailureMessage(body, fallback));
+};
+
 /** 判断接口异常是否表示一起听房间已结束（NCM 业务码 488） */
 export const isRoomEndedError = (err: unknown): boolean => {
   const obj = asRecord(err);
@@ -91,7 +143,7 @@ export const parseMultiSongEntry = (raw: unknown): MultiRoomSongEntry | null => 
   const userInfo = asRecord(obj.userInfo) ?? asRecord(obj.addUser);
   return {
     songId,
-    bizId: Number(obj.bizId ?? 0) || 0,
+    bizId: Number(obj.songBizId ?? obj.bizId ?? 0) || 0,
     title: String(songInfo.name ?? obj.songName ?? `Song ${songId}`),
     artists,
     cover: typeof album?.picUrl === "string" ? album.picUrl : undefined,
@@ -243,6 +295,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
 
   // 账号登出或切换时立即销毁旧账号的房间会话，停止心跳并清空成员和聊天
   watch(getCurrentUserId, (nextUid) => {
+    lastError.value = "";
     if (boundUserId !== null && nextUid !== boundUserId) {
       resetSession();
     }
@@ -469,7 +522,9 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     }, delaySec * 1000);
   };
 
+  /** 阻止重复建房或覆盖仍在同步的会话 */
   const ensureCanStart = (): boolean => {
+    if (isActive.value || state.value === "starting") return false;
     if (!useUserStore().isLoggedIn) {
       toast.warning("请先登录 NCM 账号");
       return false;
@@ -479,6 +534,29 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       return false;
     }
     return true;
+  };
+
+  /** 房间确认后首次同步短暂失败时保留会话，避免用户重复建房 */
+  const handleStartFailure = (token: number, err: unknown): boolean => {
+    if (!isSessionValid(token)) return false;
+    if (isRoomEndedError(err)) {
+      handleRoomEnded(mode.value);
+      return false;
+    }
+    if (isActive.value && roomId.value) {
+      if (mode.value === "follow")
+        scheduleNextHeartbeat(DEFAULT_HEARTBEAT_SEC, token, roomId.value);
+      toast.warning(i18n.global.t("together.syncRetry"));
+      return true;
+    }
+    const message = err instanceof Error ? err.message.trim() : "";
+    lastError.value = roomFailureMessage(
+      asRecord(err)?.body,
+      message || i18n.global.t("together.joinRejected"),
+    );
+    toast.error(lastError.value);
+    resetSession();
+    return false;
   };
 
   /** 创建多人一起听房间（默认私密好友房 type=1） */
@@ -503,23 +581,19 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     roomType.value = type;
     lastError.value = "";
     try {
-      const nextSongIds = eligible
-        .filter((tr) => tr.id !== seedTrack.id)
-        .slice(0, 20)
-        .map((tr) => tr.id);
+      // NCM 从起播曲目本身开始取最多五首，不能用队首或已播曲目补齐
+      const start = eligible.findIndex((track) => track.id === seedTrack.id);
+      const nextSongIds = start < 0 ? [] : eligible.slice(start, start + 5).map((tr) => tr.id);
       const res = await neteaseApi.together_multi_create({
         type,
+        from: "LISTEN_TOGETHER",
         songId: seedTrack.id,
         playedTime:
-          media.track?.id === seedTrack.id ? Math.max(0, Math.round(playback.getCurrentTime())) : 0,
+          media.track === seedTrack ? Math.max(0, Math.round(playback.getCurrentTime())) : 0,
         nextSongIds,
       });
       if (!isSessionValid(token)) return false;
-      const data = asRecord(res?.data) ?? asRecord(res);
-      const newRoomId = String(data?.roomId ?? asRecord(data?.roomInfo)?.roomId ?? "").trim();
-      if (!newRoomId) {
-        throw new Error(String(res?.message ?? res?.msg ?? "创建多人一起听房间失败"));
-      }
+      const newRoomId = confirmRoom(res, "multi");
       roomId.value = newRoomId;
       creatorId.value = String(useUserStore().profile?.userId ?? "");
       state.value = "active";
@@ -528,15 +602,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       toast.success("已创建多人一起听房间");
       return true;
     } catch (err) {
-      if (token !== sessionToken) return false;
-      if (isRoomEndedError(err)) {
-        handleRoomEnded("multi");
-        return false;
-      }
-      lastError.value = err instanceof Error ? err.message : String(err);
-      toast.error(lastError.value);
-      resetSession();
-      return false;
+      return handleStartFailure(token, err);
     }
   };
 
@@ -565,25 +631,14 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
         ...(inviterId ? { inviterUid: inviterId } : {}),
       });
       if (!isSessionValid(token)) return false;
-      if (Number(ack?.code) !== 200) {
-        throw new Error(String(ack?.message ?? ack?.msg ?? "加入多人房失败"));
-      }
-      roomId.value = targetRoomId;
+      roomId.value = confirmRoom(ack, "multi", targetRoomId);
       state.value = "active";
       await refreshMultiHeartbeat(token, targetRoomId);
       if (!isActiveSessionValid(token, targetRoomId)) return false;
       toast.success("已加入多人一起听房间");
       return true;
     } catch (err) {
-      if (token !== sessionToken) return false;
-      if (isRoomEndedError(err)) {
-        handleRoomEnded("multi");
-        return false;
-      }
-      lastError.value = err instanceof Error ? err.message : String(err);
-      toast.error(lastError.value);
-      resetSession();
-      return false;
+      return handleStartFailure(token, err);
     }
   };
 
@@ -593,10 +648,12 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     const uid = getCurrentUserId();
     if (!uid) return false;
     const media = useMediaStore();
-    const seed =
-      media.track && isTogetherEligibleTrack(media.track)
-        ? media.track
-        : queue.queue.value.find(isTogetherEligibleTrack);
+    const eligible = queue.queue.value.filter(isTogetherEligibleTrack);
+    const seed = media.track && isTogetherEligibleTrack(media.track) ? media.track : eligible[0];
+    if (!seed) {
+      toast.warning(i18n.global.t("together.needNcmTrack"));
+      return false;
+    }
     resetSession();
     const token = ++sessionToken;
     boundUserId = uid;
@@ -608,14 +665,11 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       const res = await neteaseApi.follow_listen_create({
         roomTitle: title,
         roomType: "NORMAL",
-        ...(seed ? { songId: seed.id } : {}),
+        songId: seed.id,
+        songIds: eligible.map((track) => track.id),
       });
       if (!isSessionValid(token)) return false;
-      const data = asRecord(res?.data) ?? asRecord(res);
-      const newRoomId = String(data?.roomId ?? asRecord(data?.roomInfo)?.roomId ?? "").trim();
-      if (!newRoomId) {
-        throw new Error(String(res?.message ?? res?.msg ?? "创建跟听房间失败"));
-      }
+      const newRoomId = confirmRoom(res, "follow");
       roomId.value = newRoomId;
       creatorId.value = String(useUserStore().profile?.userId ?? "");
       state.value = "active";
@@ -623,15 +677,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       toast.success("已创建跟听房间");
       return true;
     } catch (err) {
-      if (token !== sessionToken) return false;
-      if (isRoomEndedError(err)) {
-        handleRoomEnded("follow");
-        return false;
-      }
-      lastError.value = err instanceof Error ? err.message : String(err);
-      toast.error(lastError.value);
-      resetSession();
-      return false;
+      return handleStartFailure(token, err);
     }
   };
 
@@ -652,10 +698,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
         ...(inviterId ? { inviterId } : {}),
       });
       if (!isSessionValid(token)) return false;
-      if (Number(res?.code) !== 200) {
-        throw new Error(String(res?.message ?? res?.msg ?? "加入跟听房间失败"));
-      }
-      roomId.value = targetRoomId;
+      roomId.value = confirmRoom(res, "follow", targetRoomId);
       state.value = "active";
       const hb = await neteaseApi.follow_listen_heartbeat({ roomId: targetRoomId });
       if (!isActiveSessionValid(token, targetRoomId)) return false;
@@ -665,15 +708,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       toast.success("已加入跟听房间");
       return true;
     } catch (err) {
-      if (token !== sessionToken) return false;
-      if (isRoomEndedError(err)) {
-        handleRoomEnded("follow");
-        return false;
-      }
-      lastError.value = err instanceof Error ? err.message : String(err);
-      toast.error(lastError.value);
-      resetSession();
-      return false;
+      return handleStartFailure(token, err);
     }
   };
 

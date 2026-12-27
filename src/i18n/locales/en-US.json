@@ -2790,7 +2790,7 @@
     "leaveFailed": "Couldn’t confirm you left. Reconnecting to the previous room. Please try again later.",
     "activeHint": "Play, pause, track changes, seeks, and queue updates sync both ways (NCM catalog tracks only; Cloud Drive and other sources are skipped). Closing this window will not leave the room.",
     "createTitle": "Start a Room",
-    "createDesc": "Create a 2-person Listen Together room from NCM catalog tracks in your queue (Cloud Drive, local, and other sources are not supported).",
+    "createDesc": "Create a room with NCM catalog tracks in your queue. Cloud Drive, local and other sources are skipped.",
     "needNcmTrack": "Add at least one NCM catalog track to your queue before creating a room.",
     "exitFmToCreate": "Leave Personal FM and play an NCM track from your queue before creating a room.",
     "switchTitle": "Switch listening rooms?",
@@ -2800,7 +2800,7 @@
     "joinTitle": "Join a Friend's Room",
     "joinPlaceholder": "Paste an invite link or the full share message copied from the official app",
     "parsedRoom": "Detected room: {roomId}",
-    "invalidLink": "No valid 2-person Listen Together invite link found (multi-person and follow-listen links are not supported yet)",
+    "invalidLink": "No valid Listen Together invitation found.",
     "cannotJoinSelf": "Cannot join your own room",
     "pasteFromClipboard": "Paste from Clipboard",
     "joinAction": "Join Room",
@@ -2837,7 +2837,11 @@
       "skippedGeneric": "Skipped {count} track(s) not supported in Listen Together.",
       "personalFm": "Personal FM is unavailable during Listen Together. Leave the room first."
     },
+    "roomConflict": "NCM reports another active room. Check whether it has ended.",
+    "joinRejected": "NCM did not confirm entry. Check your invitation or current room.",
+    "syncRetry": "Joined the room. Retrying the initial sync.",
     "multi": {
+      "createFailed": "NCM did not confirm multi-room creation. Check your current room.",
       "badge": "Multi Room",
       "inRoom": "Multi-User Room Active",
       "createAction": "Create Multi Room",
@@ -2851,6 +2855,7 @@
       "chatPlaceholder": "Say something in the room (Enter to send)"
     },
     "follow": {
+      "createFailed": "NCM did not confirm follow room creation. Check your current room.",
       "badge": "Follow Listen",
       "inRoom": "Follow Listen Active",
       "createAction": "Create Follow Room",
