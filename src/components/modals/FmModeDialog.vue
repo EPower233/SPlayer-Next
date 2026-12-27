@@ -4,6 +4,7 @@
  */
 
 import type { PersonalFmMode, PersonalFmSubMode } from "@shared/types/platform/netease";
+import { fetchPersonalFmScenes, type PersonalFmSceneOption } from "@/apis/recommend/netease";
 import * as player from "@/core/player";
 import { useStatusStore } from "@/stores/status";
 import { toast } from "@/composables/useToast";
@@ -118,6 +119,31 @@ const SUBMODE_CATEGORIES: SubModeCategory[] = [
   },
 ];
 
+/** 动态拉取的官方场景标签 */
+const remoteScenes = shallowRef<PersonalFmSceneOption[]>([]);
+let remoteScenesLoaded = false;
+
+/** 合并官方动态场景与内置完整场景列表 */
+const mergedCategories = computed<SubModeCategory[]>(() => {
+  if (remoteScenes.value.length === 0) return SUBMODE_CATEGORIES;
+  const knownKeys = new Set(
+    SUBMODE_CATEGORIES.flatMap((cat) => cat.items.map((item) => String(item.key))),
+  );
+  const extraByCategory = new Map<string, Array<{ key: PersonalFmSubMode; label: string }>>();
+  for (const scene of remoteScenes.value) {
+    if (knownKeys.has(scene.key)) continue;
+    const catName = scene.category || "云端精选场景";
+    const bucket = extraByCategory.get(catName) ?? [];
+    bucket.push({ key: scene.key as PersonalFmSubMode, label: scene.label });
+    extraByCategory.set(catName, bucket);
+  }
+  if (extraByCategory.size === 0) return SUBMODE_CATEGORIES;
+  return [
+    ...Array.from(extraByCategory.entries()).map(([category, items]) => ({ category, items })),
+    ...SUBMODE_CATEGORIES,
+  ];
+});
+
 /** 当前选中的模式 */
 const activeMode = ref<PersonalFmMode>("DEFAULT");
 /** 当前选中的子场景 */
@@ -125,7 +151,7 @@ const activeSubMode = ref<PersonalFmSubMode>("EXERCISE");
 /** 是否处于切换中 */
 const switching = ref(false);
 
-/** 打开对话框时同步当前正在生效的配置 */
+/** 打开对话框时同步当前正在生效的配置，并按需拉取官方动态场景 */
 watch(
   () => props.open,
   (isOpen) => {
@@ -134,6 +160,16 @@ watch(
     activeMode.value = currentOpt?.mode ?? "DEFAULT";
     if (currentOpt?.submode) {
       activeSubMode.value = currentOpt.submode;
+    }
+    if (!remoteScenesLoaded) {
+      remoteScenesLoaded = true;
+      void fetchPersonalFmScenes()
+        .then((scenes) => {
+          if (scenes.length > 0) remoteScenes.value = scenes;
+        })
+        .catch(() => {
+          remoteScenesLoaded = false;
+        });
     }
   },
   { immediate: true },
@@ -245,7 +281,7 @@ const selectSubMode = async (submode: PersonalFmSubMode, label: string): Promise
         <span class="text-xs font-medium text-on-surface-variant">场景与风格</span>
 
         <div class="flex flex-col gap-4 max-h-[300px] overflow-y-auto pr-1">
-          <div v-for="cat in SUBMODE_CATEGORIES" :key="cat.category" class="flex flex-col gap-2">
+          <div v-for="cat in mergedCategories" :key="cat.category" class="flex flex-col gap-2">
             <span class="text-xs text-on-surface-variant/60 font-medium px-0.5">
               {{ cat.category }}
             </span>

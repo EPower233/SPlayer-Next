@@ -19,7 +19,14 @@ const {
   clearConfirmOpen,
   clearAll,
   scrollToCurrent,
+  queueSnapshots,
+  snapshotsOpen,
+  restoreSnapshot,
+  removeSnapshot,
 } = useQueuePanel({ listRef });
+
+const formatSnapshotTime = (timestamp: number): string =>
+  new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 const {
   isDragging,
@@ -60,6 +67,16 @@ const onClear = (): void => {
         </span>
       </div>
       <div class="shrink-0 flex items-center gap-0.5">
+        <SButton
+          v-if="queueSnapshots.length > 0"
+          variant="ghost"
+          circle
+          size="small"
+          :title="t('playlist.snapshotsTitle')"
+          @click="snapshotsOpen = true"
+        >
+          <template #icon><IconLucideHistory /></template>
+        </SButton>
         <SButton
           variant="ghost"
           circle
@@ -164,6 +181,38 @@ const onClear = (): void => {
           {{ t("common.confirm") }}
         </SButton>
       </template>
+    </SDialog>
+
+    <!-- 历史队列快照恢复 -->
+    <SDialog v-model:open="snapshotsOpen" :title="t('playlist.snapshotsTitle')" width="440px">
+      <div class="flex flex-col gap-2 max-h-80 overflow-y-auto">
+        <p class="m-0 text-xs text-on-surface-variant">
+          {{ t("playlist.snapshotsHint") }}
+        </p>
+        <div
+          v-for="snap in queueSnapshots"
+          :key="snap.id"
+          class="flex items-center justify-between gap-2 rounded-lg border border-solid border-on-surface/10 px-3 py-2"
+        >
+          <div class="min-w-0 flex-1">
+            <div class="truncate text-sm font-medium text-on-surface">
+              {{ snap.firstTrackTitle || t("playlist.title") }}
+            </div>
+            <div class="text-xs text-on-surface-variant">
+              {{ t("common.totalSongs", { count: snap.trackCount }) }} ·
+              {{ formatSnapshotTime(snap.createdAt) }}
+            </div>
+          </div>
+          <div class="flex shrink-0 items-center gap-1">
+            <SButton size="small" variant="secondary" @click="restoreSnapshot(snap.id)">
+              {{ t("playlist.restoreSnapshot") }}
+            </SButton>
+            <SButton size="tiny" variant="ghost" circle @click="removeSnapshot(snap.id)">
+              <template #icon><IconLucideX /></template>
+            </SButton>
+          </div>
+        </div>
+      </div>
     </SDialog>
 
     <!-- 拖拽标签 -->

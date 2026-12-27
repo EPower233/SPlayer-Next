@@ -61,11 +61,15 @@ import smart_sound_get from "./smart_sound_get";
 import song_diy_sound_param from "./song_diy_sound_param";
 import playmode_intelligence from "./playmode_intelligence";
 import personal_fm from "./personal_fm";
+import personal_fm_modes from "./personal_fm_modes";
 import fm_trash from "./fm_trash";
+import fm_skip from "./fm_skip";
 import scrobble from "./scrobble";
 import scrobble_v1 from "./scrobble_v1";
 
 import recommend_songs from "./recommend_songs";
+import recommend_songs_history from "./recommend_songs_history";
+import recommend_songs_history_detail from "./recommend_songs_history_detail";
 import personalized from "./personalized";
 import recommend_resource from "./recommend_resource";
 import top_artists from "./top_artists";
@@ -157,11 +161,15 @@ export const modules: Record<string, NeteaseModule> = {
   playmode_intelligence,
   personal_fm,
   personal_fm_mode: personal_fm,
+  personal_fm_modes,
   fm_trash,
+  fm_skip,
   scrobble,
   scrobble_v1,
 
   recommend_songs,
+  recommend_songs_history,
+  recommend_songs_history_detail,
   personalized,
   recommend_resource,
   top_artists,

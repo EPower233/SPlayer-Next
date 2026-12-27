@@ -145,7 +145,7 @@ const skipOnFailure = async (myToken: number, autoPlay = true): Promise<void> =>
     return;
   }
   setTimeout(() => {
-    if (myToken === trackToken) nextTrack(playRequested ?? autoPlay);
+    if (myToken === trackToken) nextTrack(playRequested ?? autoPlay, { isAutoEnd: true });
   }, SKIP_ON_ERROR_DELAY_MS);
 };
 
@@ -1241,12 +1241,19 @@ export const dislikeFmTrack = async (): Promise<void> => {
 /**
  * 播放下一首
  * @param autoPlay - 是否自动播放
+ * @param options - 切歌来源选项
  */
-export const nextTrack = async (autoPlay = true): Promise<void> => {
+export const nextTrack = async (
+  autoPlay = true,
+  options?: { isAutoEnd?: boolean },
+): Promise<void> => {
   const status = useStatusStore();
   // 私人 FM
   if (status.fmMode) {
-    const next = await fm.next();
+    const next =
+      options?.isAutoEnd || typeof fm.skipCurrent !== "function"
+        ? await fm.next()
+        : await fm.skipCurrent(Math.max(0, Math.round(playback.getCurrentTime() / 1000)));
     if (next) await loadTrack(next, undefined, autoPlay);
     return;
   }
@@ -1524,13 +1531,40 @@ export const playAtIndex = async (index: number): Promise<void> => {
   await loadTrack(status.currentTrack, status.currentPlaybackContext);
 };
 
-/** 播放上一首，首位时回绕到末尾 */
+/** 播放上一首，FM 模式下回退历史栈，普通列表首位时回绕到末尾 */
 export const prevTrack = async (): Promise<void> => {
   const status = useStatusStore();
-  if (status.fmMode) return;
+  if (status.fmMode) {
+    const previous = typeof fm.prev === "function" ? fm.prev() : null;
+    if (previous) await loadTrack(previous);
+    return;
+  }
   if (queue.queueLength.value === 0) return;
   status.playIndex = status.playIndex > 0 ? status.playIndex - 1 : queue.queueLength.value - 1;
   await loadTrack(status.currentTrack, status.currentPlaybackContext, true, { togetherStep: -1 });
+};
+
+/**
+ * 恢复被覆盖或清空的历史播放队列快照
+ * @param snapshotId - 快照唯一标识
+ * @returns 是否成功恢复
+ */
+export const restoreQueueSnapshot = async (snapshotId: string): Promise<boolean> => {
+  const status = useStatusStore();
+  const currentTrackId = status.currentTrack?.id;
+  const restored = queue.restoreQueueSnapshot(snapshotId);
+  if (!restored || restored.length === 0) return false;
+  status.fmMode = false;
+  const keepIdx = currentTrackId
+    ? restored.findIndex((item) => item.track.id === currentTrackId)
+    : -1;
+  if (keepIdx !== -1) {
+    status.playIndex = keepIdx;
+    return true;
+  }
+  status.playIndex = 0;
+  await loadTrack(status.currentTrack, status.currentPlaybackContext, false);
+  return true;
 };
 
 /** 队列播放结束，通知主进程停止并更新状态 */

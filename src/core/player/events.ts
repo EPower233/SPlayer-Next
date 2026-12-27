@@ -68,7 +68,7 @@ const finishCurrentTrack = async (generation?: number): Promise<void> => {
       await restartCurrentTrack();
     } else {
       markAutoTrackEnd();
-      await nextTrack();
+      await nextTrack(true, { isAutoEnd: true });
     }
   } finally {
     if (endingGeneration === round) endingGeneration = undefined;

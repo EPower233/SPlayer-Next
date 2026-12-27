@@ -5,7 +5,15 @@ import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import { useThemeStore } from "@/stores/theme";
-import { clearQueue, queue, queueLength } from "@/stores/queue";
+import {
+  clearQueue,
+  clearQueueSnapshots,
+  deleteQueueSnapshot,
+  queue,
+  queueLength,
+  queueSnapshots,
+} from "@/stores/queue";
+import { toast } from "@/composables/useToast";
 import * as player from "@/core/player";
 
 export interface UseQueuePanelOptions {
@@ -39,6 +47,26 @@ export const useQueuePanel = (options: UseQueuePanelOptions) => {
   };
 
   const clearConfirmOpen = ref(false);
+  const snapshotsOpen = ref(false);
+
+  /** 恢复指定的历史队列快照 */
+  const restoreSnapshot = async (snapshotId: string): Promise<void> => {
+    const ok = await player.restoreQueueSnapshot(snapshotId);
+    if (ok) {
+      snapshotsOpen.value = false;
+      toast.success(t("playlist.snapshotRestored"));
+    }
+  };
+
+  /** 删除单条历史快照 */
+  const removeSnapshot = (snapshotId: string): void => {
+    deleteQueueSnapshot(snapshotId);
+  };
+
+  /** 清空所有历史快照 */
+  const clearAllSnapshots = (): void => {
+    clearQueueSnapshots();
+  };
 
   /** 清空队列 + 重置播放索引 */
   const clearAll = (): void => {
@@ -68,5 +96,10 @@ export const useQueuePanel = (options: UseQueuePanelOptions) => {
     clearConfirmOpen,
     clearAll,
     scrollToCurrent,
+    queueSnapshots,
+    snapshotsOpen,
+    restoreSnapshot,
+    removeSnapshot,
+    clearAllSnapshots,
   };
 };

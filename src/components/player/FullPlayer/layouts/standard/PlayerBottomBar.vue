@@ -9,6 +9,7 @@ import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
 import { useTimeFormat } from "@/composables/useTimeFormat";
 import { useProgressLyric } from "@/composables/useProgressLyric";
 import * as player from "@/core/player";
+import { canGoPrev as fmCanGoPrev } from "@/core/player/fm";
 import { setPlayerExpanded } from "@/services/playerTransition";
 import { useFullPlayer } from "../../context";
 
@@ -150,7 +151,7 @@ const showComments = (): void => {
           type="cover"
           variant="ghost"
           circle
-          :disabled="!hasTrack || fmMode"
+          :disabled="!hasTrack || (fmMode && !fmCanGoPrev)"
           @click="player.prevTrack()"
         >
           <template #icon><IconLucideSkipBack /></template>

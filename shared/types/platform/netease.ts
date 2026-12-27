@@ -160,7 +160,7 @@ export interface NeteasePrivateCloud {
 /** 私人 FM 模式 */
 export type PersonalFmMode = "DEFAULT" | "FAMILIAR" | "EXPLORE" | "SCENE_RCMD" | "PUZZLE_MODE_RCMD";
 
-/** 私人 FM 场景子模式（当 mode 为 SCENE_RCMD 时） */
+/** 私人 FM 场景子模式（当 mode 为 SCENE_RCMD 时，同时兼容云端新增场景码） */
 export type PersonalFmSubMode =
   | "EXERCISE"
   | "FOCUS"
@@ -203,7 +203,8 @@ export type PersonalFmSubMode =
   | "PUNK"
   | "COUNTRY"
   | "MUSICAL"
-  | "YINGSHI";
+  | "YINGSHI"
+  | (string & {});
 
 export interface PersonalFmOptions {
   mode?: PersonalFmMode;

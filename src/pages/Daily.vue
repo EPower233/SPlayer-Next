@@ -15,9 +15,23 @@ const { t, locale } = useI18n();
 const data = useDataStore();
 const user = useUserStore();
 
+/** 将本地日期或 YYYY-MM-DD 规范化为 YYYY-MM-DD */
+const toIsoDate = (input: string | Date): string => {
+  if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input)) return input;
+  const d = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(d.getTime())) return "";
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+};
+
+/** 避免时区偏移把 YYYY-MM-DD 向前偏移一天 */
+const parseIsoDate = (isoDate: string): Date => new Date(`${isoDate}T12:00:00`);
+
 /** 一天的视图模型 */
 interface DayView {
-  /** 唯一键："today" 或归档日期 */
+  /** 唯一键："today" 或 YYYY-MM-DD */
   key: string;
   /** 该天日期 */
   date: Date;
@@ -25,24 +39,53 @@ interface DayView {
   tracks: Track[];
   /** 是否今天 */
   isToday: boolean;
+  /** 是否来自云端历史（可能需要懒加载） */
+  isCloud: boolean;
 }
 
-/** 今日 + 历史的可选天列表（今日在前） */
+/** 今日 + 本地归档 + 云端历史的可选天列表（按日期倒序去重，今日在前） */
 const days = computed<DayView[]>(() => {
   if (!user.isLoggedIn) return [];
   const result: DayView[] = [];
+  const todayIso = toIsoDate(new Date(Date.now() - 6 * 3600 * 1000));
   if (data.dailyRecommend.length > 0) {
-    result.push({ key: "today", date: new Date(), tracks: data.dailyRecommend, isToday: true });
-  }
-  for (const entry of data.dailyHistory) {
     result.push({
-      key: entry.date,
-      date: new Date(entry.date),
-      tracks: entry.tracks,
-      isToday: false,
+      key: "today",
+      date: new Date(),
+      tracks: data.dailyRecommend,
+      isToday: true,
+      isCloud: false,
     });
   }
-  return result;
+
+  const historyMap = new Map<string, DayView>();
+  // 本地 14 天归档优先（已即时就绪）
+  for (const entry of data.dailyHistory) {
+    const iso = toIsoDate(entry.date);
+    if (!iso || iso === todayIso) continue;
+    historyMap.set(iso, {
+      key: iso,
+      date: parseIsoDate(iso),
+      tracks: entry.tracks,
+      isToday: false,
+      isCloud: false,
+    });
+  }
+  // 合并 NCM 云端历史日推日期（本地未命中的日期按需懒加载）
+  for (const iso of data.cloudDailyDates) {
+    if (!iso || iso === todayIso) continue;
+    if (historyMap.has(iso)) continue;
+    historyMap.set(iso, {
+      key: iso,
+      date: parseIsoDate(iso),
+      tracks: data.cloudDailyTracks[iso] ?? [],
+      isToday: false,
+      isCloud: true,
+    });
+  }
+
+  const sortedHistory = Array.from(historyMap.values()).sort((a, b) => b.key.localeCompare(a.key));
+  return [...result, ...sortedHistory];
 });
 
 /** 当前选中的天键 */
@@ -62,6 +105,24 @@ watch(days, (list) => {
 
 /** 首次进入且无缓存时显示加载态 */
 const loading = ref(data.dailyRecommend.length === 0);
+/** 云端历史单日详情懒加载状态 */
+const loadingHistoryDate = ref<string | null>(null);
+
+watch(
+  selectedDay,
+  async (day) => {
+    if (!day || !day.isCloud || day.tracks.length > 0) return;
+    loadingHistoryDate.value = day.key;
+    try {
+      await data.loadCloudDailyDetail(day.key);
+    } finally {
+      if (loadingHistoryDate.value === day.key) {
+        loadingHistoryDate.value = null;
+      }
+    }
+  },
+  { immediate: true },
+);
 
 /** 播放选中天的全部曲目 */
 const handlePlayAll = (): void => {
@@ -77,7 +138,11 @@ const formatDate = (date: Date, options: Intl.DateTimeFormatOptions): string =>
 const dayOptions = computed<SSelectOption[]>(() =>
   days.value.map((day) => ({
     value: day.key,
-    label: day.isToday ? t("daily.today") : formatDate(day.date, { month: "long", day: "numeric" }),
+    label: day.isToday
+      ? t("daily.today")
+      : day.isCloud
+        ? `${formatDate(day.date, { month: "long", day: "numeric" })} · ${t("daily.cloudTag")}`
+        : formatDate(day.date, { month: "long", day: "numeric" }),
   })),
 );
 
@@ -93,7 +158,8 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => [
 const handleMore = (key: string): void => {
   if (key === "refresh") {
     selectedKey.value = "today";
-    data.ensureDailyRecommend(true);
+    void data.ensureDailyRecommend(true);
+    void data.ensureCloudDailyDates(true);
   } else if (key === "batch") {
     songListRef.value?.enterBatch();
   }
@@ -107,6 +173,7 @@ watch(
       return;
     }
     if (data.dailyRecommend.length === 0) loading.value = true;
+    void data.ensureCloudDailyDates();
     data.ensureDailyRecommend().finally(() => {
       loading.value = false;
     });
@@ -183,7 +250,7 @@ watch(
                 </template>
               </SDropdownMenu>
             </div>
-            <!-- 历史日推：选今日 / 任一历史日 -->
+            <!-- 历史日推：选今日 / 任一本地或云端历史日 -->
             <SPopselect
               :model-value="selectedKey"
               :options="dayOptions"
@@ -220,7 +287,11 @@ watch(
         <SongList ref="songListRef" :items="selectedDay.tracks" source="netease" />
       </div>
       <!-- 加载中 -->
-      <div v-else-if="loading" key="loading" class="flex flex-1 items-center justify-center">
+      <div
+        v-else-if="loading || (selectedDay && loadingHistoryDate === selectedDay.key)"
+        key="loading"
+        class="flex flex-1 items-center justify-center"
+      >
         <div class="text-center text-on-surface-variant/60">
           <SLoading class="mx-auto mb-4 block text-4xl text-primary/70" />
           <div class="text-sm">{{ t("common.loading") }}</div>

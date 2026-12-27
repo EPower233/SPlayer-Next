@@ -707,7 +707,11 @@
     "clearList": "Clear All",
     "locateCurrent": "Now Playing",
     "clearConfirmTitle": "Clear Playlist",
-    "clearConfirmContent": "Are you sure you want to clear the entire playlist? This cannot be undone."
+    "clearConfirmContent": "Are you sure you want to clear the entire playlist? A snapshot will be saved automatically.",
+    "snapshotsTitle": "Queue History Snapshots",
+    "snapshotsHint": "Snapshots are automatically saved before overwriting or clearing your queue (up to 20).",
+    "restoreSnapshot": "Restore",
+    "snapshotRestored": "Previous queue restored"
   },
   "liked": {
     "title": "Liked Songs",
@@ -820,6 +824,7 @@
     "title": "Daily Recommend",
     "tagline": "Based on your music taste",
     "today": "Today",
+    "cloudTag": "Cloud",
     "refresh": "Refresh",
     "empty": "No daily recommendations available",
     "needLogin": "Sign in to see daily recommendations"

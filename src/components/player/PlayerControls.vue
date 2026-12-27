@@ -2,6 +2,7 @@
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import * as player from "@/core/player";
+import { canGoPrev as fmCanGoPrev } from "@/core/player/fm";
 
 withDefaults(
   defineProps<{
@@ -16,6 +17,7 @@ const media = useMediaStore();
 const { isPlaying, isLoading, repeatMode, shuffleMode, heartMode, fmMode } = storeToRefs(status);
 
 const hasTrack = computed(() => !!media.track);
+const canPrev = computed(() => hasTrack.value && (!fmMode.value || fmCanGoPrev.value));
 </script>
 
 <template>
@@ -49,7 +51,7 @@ const hasTrack = computed(() => !!media.track);
       circle
       ripple
       :size="compact ? 34 : 38"
-      :disabled="!hasTrack || fmMode"
+      :disabled="!canPrev"
       @click="player.prevTrack()"
     >
       <template #icon><IconLucideSkipBack /></template>

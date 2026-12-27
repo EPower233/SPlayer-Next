@@ -1,6 +1,27 @@
 import localforage from "localforage";
 import type { PlaybackContext, PlaybackQueueItem, Track, TrackSource } from "@shared/types/player";
 
+/** 播放队列历史快照（覆盖或清空队列前自动保存，防止误点丢失队列） */
+export interface QueueSnapshot {
+  /** 快照唯一标识 */
+  id: string;
+  /** 保存时间戳（ms） */
+  createdAt: number;
+  /** 快照包含的曲目数量 */
+  trackCount: number;
+  /** 首曲标题（用于快照列表预览） */
+  firstTrackTitle: string;
+  /** 触发原因 */
+  reason: "replace" | "clear";
+  /** 队列项快照 */
+  entries: PlaybackQueueItem[];
+  /** 洗牌前原序快照 */
+  original: PlaybackQueueItem[] | null;
+}
+
+/** 队列快照最多保留条数 */
+const MAX_QUEUE_SNAPSHOTS = 20;
+
 /** 持久化存储实例 */
 const db = localforage.createInstance({ name: "splayer", storeName: "queue" });
 
@@ -33,6 +54,9 @@ export const queue = computed<Track[]>(() => queueEntries.value.map((item) => it
 /** 原始队列顺序备份 */
 export const originalQueue = shallowRef<PlaybackQueueItem[] | null>(null);
 
+/** 被覆盖或清空前的历史队列快照（最新在前，最多保留 20 份） */
+export const queueSnapshots = shallowRef<QueueSnapshot[]>([]);
+
 /** 队列中的歌曲总数 */
 export const queueLength = computed(() => queue.value.length);
 
@@ -42,13 +66,60 @@ const save = (): void => {
   db.setItem("originalPlayList", toRaw(originalQueue.value)).catch(console.error);
 };
 
+/** 持久化队列历史快照 */
+const saveSnapshots = (): void => {
+  db.setItem("queueSnapshots", toRaw(queueSnapshots.value)).catch(console.error);
+};
+
+/** 捕获当前非空队列作为历史快照 */
+const captureQueueSnapshot = (
+  reason: QueueSnapshot["reason"],
+  incomingTracks?: readonly Track[],
+): void => {
+  const current = queueEntries.value;
+  if (current.length === 0) return;
+  // 若替换后的队列顺序和内容与当前完全一致，则不产生冗余快照
+  if (
+    incomingTracks &&
+    incomingTracks.length === current.length &&
+    incomingTracks.every(
+      (track, idx) =>
+        track.id === current[idx].track.id && track.source === current[idx].track.source,
+    )
+  ) {
+    return;
+  }
+  const snapshot: QueueSnapshot = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    createdAt: Date.now(),
+    trackCount: current.length,
+    firstTrackTitle: current[0]?.track.title ?? "",
+    reason,
+    entries: [...current],
+    original: originalQueue.value ? [...originalQueue.value] : null,
+  };
+  queueSnapshots.value = [snapshot, ...queueSnapshots.value].slice(0, MAX_QUEUE_SNAPSHOTS);
+  saveSnapshots();
+};
+
 /** 恢复播放列表数据 */
 export const restoreQueue = async (): Promise<void> => {
   try {
-    const [list, original] = await Promise.all([
+    const [list, original, snapshots] = await Promise.all([
       db.getItem<PersistedQueueItem[]>("playList"),
       db.getItem<PersistedQueueItem[] | null>("originalPlayList"),
+      db.getItem<QueueSnapshot[] | null>("queueSnapshots"),
     ]);
+    if (Array.isArray(snapshots)) {
+      queueSnapshots.value = snapshots
+        .filter((snap) => snap && Array.isArray(snap.entries) && snap.entries.length > 0)
+        .map((snap) => ({
+          ...snap,
+          entries: snap.entries.map(restoreQueueItem),
+          original: snap.original?.map(restoreQueueItem) ?? null,
+        }))
+        .slice(0, MAX_QUEUE_SNAPSHOTS);
+    }
     if (!list?.length) return;
     queueEntries.value = list.map(restoreQueueItem);
     originalQueue.value = original?.map(restoreQueueItem) ?? null;
@@ -68,6 +139,7 @@ export const setQueue = (
   context?: PlaybackContext,
   originalOrder?: readonly number[],
 ): void => {
+  captureQueueSnapshot("replace", items);
   const entries = items.map((track) => createQueueItem(track, context));
   queueEntries.value = entries;
   originalQueue.value = originalOrder?.map((i) => entries[i]) ?? null;
@@ -99,6 +171,7 @@ export const replaceQueueKeepingActive = (
   const existing = queueEntries.value.find(
     (entry) => entry.track.id === expectedActiveTrackId && entry.track.source === source,
   );
+  captureQueueSnapshot("replace", items);
   const entries = items.map((track, idx) =>
     idx === activeIndex && existing ? existing : createQueueItem(track, context),
   );
@@ -251,12 +324,46 @@ export const moveInQueue = (fromIndex: number, toIndex: number): void => {
 };
 
 /**
- * 清空队列和洗牌备份
+ * 清空队列和洗牌备份（自动留存快照，可一键恢复）
  */
 export const clearQueue = (): void => {
+  captureQueueSnapshot("clear");
   queueEntries.value = [];
   originalQueue.value = null;
   save();
+};
+
+/**
+ * 恢复指定快照到当前播放队列（若当前队列非空则同步留存快照以便再撤销）
+ * @param snapshotId - 快照标识
+ * @returns 恢复后的队列项列表，未命中返回 null
+ */
+export const restoreQueueSnapshot = (snapshotId: string): PlaybackQueueItem[] | null => {
+  const target = queueSnapshots.value.find((snap) => snap.id === snapshotId);
+  if (!target) return null;
+  const remaining = queueSnapshots.value.filter((snap) => snap.id !== snapshotId);
+  queueSnapshots.value = remaining;
+  captureQueueSnapshot(
+    "replace",
+    target.entries.map((item) => item.track),
+  );
+  queueEntries.value = [...target.entries];
+  originalQueue.value = target.original ? [...target.original] : null;
+  save();
+  saveSnapshots();
+  return queueEntries.value;
+};
+
+/** 删除单条历史队列快照 */
+export const deleteQueueSnapshot = (snapshotId: string): void => {
+  queueSnapshots.value = queueSnapshots.value.filter((snap) => snap.id !== snapshotId);
+  saveSnapshots();
+};
+
+/** 清空全部历史队列快照 */
+export const clearQueueSnapshots = (): void => {
+  queueSnapshots.value = [];
+  saveSnapshots();
 };
 
 /**

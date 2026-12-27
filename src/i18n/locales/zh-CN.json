@@ -707,7 +707,11 @@
     "clearList": "清空列表",
     "locateCurrent": "当前播放",
     "clearConfirmTitle": "清空播放列表",
-    "clearConfirmContent": "确认清空全部播放列表吗？此操作不可撤销！"
+    "clearConfirmContent": "确认清空全部播放列表吗？清空前将自动保留一份历史快照。",
+    "snapshotsTitle": "历史播放队列快照",
+    "snapshotsHint": "每次覆盖或清空队列前都会自动保存快照，支持一键恢复（最多保留 20 份）",
+    "restoreSnapshot": "恢复",
+    "snapshotRestored": "已恢复历史播放队列"
   },
   "liked": {
     "title": "我喜欢的音乐",
@@ -820,6 +824,7 @@
     "title": "每日推荐",
     "tagline": "根据你的音乐口味",
     "today": "今天",
+    "cloudTag": "云端",
     "refresh": "刷新日推",
     "empty": "暂无每日推荐内容",
     "needLogin": "登录后查看每日推荐"

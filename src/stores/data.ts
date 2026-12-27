@@ -1,7 +1,11 @@
 import localforage from "localforage";
 import type { Track } from "@shared/types/player";
 import type { Platform, PlatformProfile } from "@shared/types/platform";
-import { fetchDailySongs } from "@/apis/recommend/netease";
+import {
+  fetchDailyHistoryDates,
+  fetchDailyHistoryDetail,
+  fetchDailySongs,
+} from "@/apis/recommend/netease";
 import { useUserStore } from "@/stores/user";
 
 const MAX_SEARCH_HISTORY = 20;
@@ -64,8 +68,14 @@ export const useDataStore = defineStore(
     const dailyRecommend = shallowRef<Track[]>([]);
     /** 历史每日推荐（不含今日，最新在前） */
     const dailyHistory = shallowRef<DailyRecommendEntry[]>([]);
+    /** 云端历史每日推荐日期列表（YYYY-MM-DD，最新在前） */
+    const cloudDailyDates = shallowRef<string[]>([]);
+    /** 云端历史每日推荐曲目缓存（key 为 YYYY-MM-DD） */
+    const cloudDailyTracks = shallowRef<Record<string, Track[]>>({});
     /** 进行中的拉取，去重并发调用 */
     let dailyRecommendLoading: Promise<Track[]> | null = null;
+    let cloudDailyDatesLoading: Promise<string[]> | null = null;
+    const cloudDailyDetailLoading = new Map<string, Promise<Track[]>>();
 
     /** 用归档刷新今日 / 历史两个对外 ref */
     const syncDaily = (): void => {
@@ -91,6 +101,8 @@ export const useDataStore = defineStore(
         dailyArchiveUserId = uid;
         dailyRecommend.value = [];
         dailyHistory.value = [];
+        cloudDailyDates.value = [];
+        cloudDailyTracks.value = {};
       }
       const cacheKey = `daily-recommend-archive:${uid}`;
       const head = dailyArchive[0];
@@ -129,6 +141,78 @@ export const useDataStore = defineStore(
         }
       })();
       return dailyRecommendLoading;
+    };
+
+    /**
+     * 拉取云端历史每日推荐可用日期列表（按 userId 隔离）
+     * @param force - 是否强制刷新
+     */
+    const ensureCloudDailyDates = async (force = false): Promise<string[]> => {
+      const uid = user.profile?.userId ?? null;
+      if (uid == null) return [];
+      if (dailyArchiveUserId !== uid) {
+        dailyArchive = [];
+        dailyArchiveUserId = uid;
+        dailyRecommend.value = [];
+        dailyHistory.value = [];
+        cloudDailyDates.value = [];
+        cloudDailyTracks.value = {};
+      }
+      if (!force && cloudDailyDates.value.length > 0) return cloudDailyDates.value;
+      if (cloudDailyDatesLoading) return cloudDailyDatesLoading;
+      cloudDailyDatesLoading = (async () => {
+        try {
+          const dates = await fetchDailyHistoryDates();
+          if (dailyArchiveUserId === uid) {
+            cloudDailyDates.value = dates;
+          }
+          return cloudDailyDates.value;
+        } catch (error) {
+          console.warn("[data] cloud daily history dates failed:", error);
+          return cloudDailyDates.value;
+        } finally {
+          cloudDailyDatesLoading = null;
+        }
+      })();
+      return cloudDailyDatesLoading;
+    };
+
+    /**
+     * 懒加载指定 YYYY-MM-DD 日期的云端历史日推歌曲列表
+     * @param isoDate - YYYY-MM-DD 日期
+     */
+    const loadCloudDailyDetail = async (isoDate: string): Promise<Track[]> => {
+      const uid = user.profile?.userId ?? null;
+      if (uid == null) return [];
+      const existing = cloudDailyTracks.value[isoDate];
+      if (existing && existing.length > 0) return existing;
+      const inflight = cloudDailyDetailLoading.get(isoDate);
+      if (inflight) return inflight;
+      const task = (async () => {
+        const cacheKey = `daily-cloud-detail:${uid}:${isoDate}`;
+        try {
+          const cached = await cacheDb.getItem<Track[]>(cacheKey).catch(() => null);
+          if (cached && cached.length > 0) {
+            if (dailyArchiveUserId === uid) {
+              cloudDailyTracks.value = { ...cloudDailyTracks.value, [isoDate]: cached };
+            }
+            return cached;
+          }
+          const tracks = await fetchDailyHistoryDetail(isoDate);
+          if (tracks.length > 0 && dailyArchiveUserId === uid) {
+            cloudDailyTracks.value = { ...cloudDailyTracks.value, [isoDate]: tracks };
+            cacheDb.setItem(cacheKey, tracks).catch(() => {});
+          }
+          return tracks;
+        } catch (error) {
+          console.warn(`[data] cloud daily detail (${isoDate}) failed:`, error);
+          return [];
+        } finally {
+          cloudDailyDetailLoading.delete(isoDate);
+        }
+      })();
+      cloudDailyDetailLoading.set(isoDate, task);
+      return task;
     };
 
     /** 辅助平台登录资料 */
@@ -171,7 +255,11 @@ export const useDataStore = defineStore(
       clearSearchHistory,
       dailyRecommend,
       dailyHistory,
+      cloudDailyDates,
+      cloudDailyTracks,
       ensureDailyRecommend,
+      ensureCloudDailyDates,
+      loadCloudDailyDetail,
       platformProfiles,
       getPlatformProfile,
       setPlatformProfile,

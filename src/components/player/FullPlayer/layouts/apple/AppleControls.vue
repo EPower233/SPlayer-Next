@@ -7,6 +7,7 @@ import { useFavorite } from "@/composables/useFavorite";
 import { useTimeFormat } from "@/composables/useTimeFormat";
 import { useProgressLyric } from "@/composables/useProgressLyric";
 import * as player from "@/core/player";
+import { canGoPrev as fmCanGoPrev } from "@/core/player/fm";
 import { volumeGainToPosition, volumePositionToGain } from "@/utils/volume";
 import { getValidArtists } from "@shared/utils/track";
 import { getQualityLabel, isLosslessQuality } from "@/utils/quality";
@@ -234,7 +235,7 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
         circle
         size="auto"
         class="w-[18%] aspect-square"
-        :disabled="!hasTrack || fmMode"
+        :disabled="!hasTrack || (fmMode && !fmCanGoPrev)"
         @click="player.prevTrack()"
       >
         <IconSpAmRewind class="size-[clamp(40px,6.4vh,80px)]" />

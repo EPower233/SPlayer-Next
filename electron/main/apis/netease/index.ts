@@ -87,8 +87,11 @@ const NON_CACHEABLE: ReadonlySet<string> = new Set([
   "album_sub",
   "playmode_intelligence",
   "personal_fm",
+  "personal_fm_modes",
   "fm_trash",
+  "fm_skip",
   "recommend_songs",
+  "recommend_songs_history",
   ...TOGETHER_MODULE_NAMES,
   ...PRIVATE_MESSAGE_MODULE_NAMES,
 ]);

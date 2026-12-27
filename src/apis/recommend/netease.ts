@@ -11,6 +11,27 @@ export const fetchDailySongs = async (): Promise<Track[]> => {
   return songsToTracks(body?.data?.dailySongs);
 };
 
+/** 获取 NCM 云端历史日推可用日期列表（YYYY-MM-DD） */
+export const fetchDailyHistoryDates = async (): Promise<string[]> => {
+  const body = await neteaseApi.recommend_songs_history<{
+    data?: { dates?: unknown[] };
+  }>();
+  const dates = body?.data?.dates;
+  if (!Array.isArray(dates)) return [];
+  return dates.filter((d): d is string => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d));
+};
+
+/**
+ * 获取指定日期的 NCM 云端历史日推歌曲
+ * @param date - YYYY-MM-DD 格式日期
+ */
+export const fetchDailyHistoryDetail = async (date: string): Promise<Track[]> => {
+  const body = await neteaseApi.recommend_songs_history_detail<{
+    data?: { songs?: NeteaseSong[] };
+  }>({ date });
+  return songsToTracks(body?.data?.songs);
+};
+
 /**
  * 心动模式智能播放列表
  * @param seedId - 种子歌曲 id
@@ -49,6 +70,77 @@ export const submitFmTrash = async (songId: string, playedSec?: number): Promise
     id: songId,
     ...(playedSec !== undefined ? { time: playedSec } : {}),
   });
+};
+
+/**
+ * 私人 FM 手动跳过反馈
+ * @param songId - 歌曲 id
+ * @param playedSec - 实际播放秒数
+ * @param options - 当前 FM 模式与场景
+ */
+export const submitFmSkip = async (
+  songId: string,
+  playedSec?: number,
+  options?: PersonalFmOptions,
+): Promise<void> => {
+  await neteaseApi.fm_skip({
+    songId,
+    time: playedSec ?? 0,
+    ...(options?.mode ? { mode: options.mode } : {}),
+    ...(options?.submode ? { submode: options.submode } : {}),
+  });
+};
+
+/** 云端私人漫游动态场景条目 */
+export interface PersonalFmSceneOption {
+  key: string;
+  label: string;
+  category?: string;
+}
+
+/**
+ * 获取云端私人漫游动态场景列表（兼容多种服务端返回结构）
+ */
+export const fetchPersonalFmScenes = async (): Promise<PersonalFmSceneOption[]> => {
+  const body = await neteaseApi.personal_fm_modes<{
+    data?: unknown;
+  }>({ limit: 40, personalizedSort: true });
+  const data = body?.data as
+    | {
+        sceneList?: unknown[];
+        scenes?: unknown[];
+        subModes?: unknown[];
+        categories?: Array<{ name?: string; title?: string; items?: unknown[]; list?: unknown[] }>;
+      }
+    | unknown[]
+    | undefined;
+
+  const out: PersonalFmSceneOption[] = [];
+  const seen = new Set<string>();
+  const pushScene = (item: unknown, category?: string): void => {
+    if (!item || typeof item !== "object") return;
+    const raw = item as Record<string, unknown>;
+    const key = String(raw.subMode ?? raw.sceneCode ?? raw.code ?? raw.mode ?? "").trim();
+    const label = String(raw.name ?? raw.title ?? raw.sceneName ?? raw.label ?? "").trim();
+    if (!key || !label || seen.has(key)) return;
+    seen.add(key);
+    out.push({ key, label, category });
+  };
+
+  if (Array.isArray(data)) {
+    for (const item of data) pushScene(item);
+  } else if (data && typeof data === "object") {
+    if (Array.isArray(data.categories)) {
+      for (const cat of data.categories) {
+        const catName = String(cat.name ?? cat.title ?? "").trim() || undefined;
+        for (const item of cat.items ?? cat.list ?? []) pushScene(item, catName);
+      }
+    }
+    for (const item of data.sceneList ?? data.scenes ?? data.subModes ?? []) {
+      pushScene(item);
+    }
+  }
+  return out;
 };
 
 /** 首页推荐区块展示数 */
