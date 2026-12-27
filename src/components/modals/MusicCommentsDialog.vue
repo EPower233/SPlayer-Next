@@ -90,6 +90,8 @@ const isOwnComment = (item: MusicCommentItem): boolean =>
 /** 切换评论点赞（乐观更新，失败自动回滚） */
 const handleToggleLike = async (item: MusicCommentItem, parentId?: string): Promise<void> => {
   if (!canInteract.value || likingIds.has(item.id)) return;
+  const token = requestToken;
+  const uid = currentUserId.value;
   const nextLike = !item.liked;
   const prevLiked = Boolean(item.liked);
   const prevCount = item.likedCount ?? 0;
@@ -116,8 +118,10 @@ const handleToggleLike = async (item: MusicCommentItem, parentId?: string): Prom
       like: nextLike,
     });
   } catch (err) {
-    patchItem(prevLiked, prevCount);
-    toast.error(err instanceof Error ? err.message : t("comments.actionFailed"));
+    if (token === requestToken && status.commentsOpen && currentUserId.value === uid) {
+      patchItem(prevLiked, prevCount);
+      toast.error(err instanceof Error ? err.message : t("comments.actionFailed"));
+    }
   } finally {
     likingIds.delete(item.id);
   }
@@ -141,6 +145,8 @@ const handleSubmitComment = async (): Promise<void> => {
   const content = composerText.value.trim();
   if (!content) return;
   const target = replyTarget.value;
+  const token = requestToken;
+  const uid = currentUserId.value;
   submitting.value = true;
   try {
     const created = await submitNeteaseComment({
@@ -148,6 +154,7 @@ const handleSubmitComment = async (): Promise<void> => {
       content,
       replyCommentId: target?.commentId,
     });
+    if (token !== requestToken || !status.commentsOpen || currentUserId.value !== uid) return;
     composerText.value = "";
     replyTarget.value = null;
     toast.success(t(target ? "comments.replySuccess" : "comments.postSuccess"));
@@ -172,7 +179,9 @@ const handleSubmitComment = async (): Promise<void> => {
       void refresh();
     }
   } catch (err) {
-    toast.error(err instanceof Error ? err.message : t("comments.actionFailed"));
+    if (token === requestToken && status.commentsOpen && currentUserId.value === uid) {
+      toast.error(err instanceof Error ? err.message : t("comments.actionFailed"));
+    }
   } finally {
     submitting.value = false;
   }
@@ -182,12 +191,15 @@ const handleSubmitComment = async (): Promise<void> => {
 const confirmDeleteComment = async (): Promise<void> => {
   const target = deleteTarget.value;
   if (!target || deleting.value) return;
+  const token = requestToken;
+  const uid = currentUserId.value;
   deleting.value = true;
   try {
     await deleteNeteaseComment({
       threadId: activeThreadId(target.threadId),
       commentId: target.commentId,
     });
+    if (token !== requestToken || !status.commentsOpen || currentUserId.value !== uid) return;
     if (target.parentId && floorReplies[target.parentId]) {
       floorReplies[target.parentId].list = floorReplies[target.parentId].list.filter(
         (entry) => entry.id !== target.commentId,
@@ -204,7 +216,9 @@ const confirmDeleteComment = async (): Promise<void> => {
     deleteTarget.value = null;
     toast.success(t("comments.deleteSuccess"));
   } catch (err) {
-    toast.error(err instanceof Error ? err.message : t("comments.actionFailed"));
+    if (token === requestToken && status.commentsOpen && currentUserId.value === uid) {
+      toast.error(err instanceof Error ? err.message : t("comments.actionFailed"));
+    }
   } finally {
     deleting.value = false;
   }
@@ -500,6 +514,14 @@ watch(
 watch(sourceId, (next, prev) => {
   if (suppressSourceRefresh || !status.commentsOpen || !next || next === prev) return;
   void refresh();
+});
+
+watch(currentUserId, () => {
+  replyTarget.value = null;
+  deleteTarget.value = null;
+  if (status.commentsOpen && isNeteaseSource.value) {
+    void refresh();
+  }
 });
 
 onBeforeUnmount(() => {

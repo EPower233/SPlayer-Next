@@ -64,6 +64,8 @@ export const useDataStore = defineStore(
     let dailyArchive: DailyRecommendEntry[] = [];
     /** 当前内存归档归属的 userId */
     let dailyArchiveUserId: number | null = null;
+    /** 账号切换版本号，用于使旧账号在途请求失效 */
+    let dailyEpoch = 0;
     /** 今日每日推荐曲目 */
     const dailyRecommend = shallowRef<Track[]>([]);
     /** 历史每日推荐（不含今日，最新在前） */
@@ -76,6 +78,30 @@ export const useDataStore = defineStore(
     let dailyRecommendLoading: Promise<Track[]> | null = null;
     let cloudDailyDatesLoading: Promise<string[]> | null = null;
     const cloudDailyDetailLoading = new Map<string, Promise<Track[]>>();
+
+    /** 读取当前登录账号 userId（已登出为 null） */
+    const getCurrentDailyUid = (): number | null =>
+      user.isLoggedIn === false ? null : (user.profile?.userId ?? null);
+
+    /** 账号变更或登出时清空日推缓存并使旧在途请求失效 */
+    const resetDailyForUser = (nextUid: number | null): void => {
+      dailyEpoch++;
+      dailyArchive = [];
+      dailyArchiveUserId = nextUid;
+      dailyRecommend.value = [];
+      dailyHistory.value = [];
+      cloudDailyDates.value = [];
+      cloudDailyTracks.value = {};
+      dailyRecommendLoading = null;
+      cloudDailyDatesLoading = null;
+      cloudDailyDetailLoading.clear();
+    };
+
+    watch(getCurrentDailyUid, (nextUid) => {
+      if (nextUid !== dailyArchiveUserId) {
+        resetDailyForUser(nextUid);
+      }
+    });
 
     /** 用归档刷新今日 / 历史两个对外 ref */
     const syncDaily = (): void => {
@@ -93,16 +119,14 @@ export const useDataStore = defineStore(
      * @param force - 强制重新拉取并覆盖当天归档
      */
     const ensureDailyRecommend = async (force = false): Promise<Track[]> => {
-      const uid = user.profile?.userId ?? null;
-      if (uid == null) return [];
-      // 用户切换 → 丢弃旧用户的内存归档，避免串数据
+      const uid = getCurrentDailyUid();
+      if (uid == null) {
+        if (dailyArchiveUserId !== null) resetDailyForUser(null);
+        return [];
+      }
+      // 用户切换 → 丢弃旧用户的内存归档与在途请求，避免串数据
       if (dailyArchiveUserId !== uid) {
-        dailyArchive = [];
-        dailyArchiveUserId = uid;
-        dailyRecommend.value = [];
-        dailyHistory.value = [];
-        cloudDailyDates.value = [];
-        cloudDailyTracks.value = {};
+        resetDailyForUser(uid);
       }
       const cacheKey = `daily-recommend-archive:${uid}`;
       const head = dailyArchive[0];
@@ -110,10 +134,12 @@ export const useDataStore = defineStore(
         return dailyRecommend.value;
       }
       if (dailyRecommendLoading) return dailyRecommendLoading;
+      const epoch = dailyEpoch;
       dailyRecommendLoading = (async () => {
         try {
           if (dailyArchive.length === 0) {
             const cached = await cacheDb.getItem<DailyRecommendEntry[]>(cacheKey).catch(() => null);
+            if (epoch !== dailyEpoch || getCurrentDailyUid() !== uid) return [];
             if (cached?.length) {
               dailyArchive = cached;
               syncDaily();
@@ -124,6 +150,7 @@ export const useDataStore = defineStore(
             return dailyRecommend.value;
           }
           const tracks = await fetchDailySongs();
+          if (epoch !== dailyEpoch || getCurrentDailyUid() !== uid) return [];
           if (tracks.length > 0) {
             // 当天已在归档则覆盖，否则前插为新的一天
             const rest =
@@ -135,9 +162,11 @@ export const useDataStore = defineStore(
           return dailyRecommend.value;
         } catch (error) {
           console.warn("[data] daily recommend failed:", error);
-          return dailyRecommend.value;
+          return epoch === dailyEpoch ? dailyRecommend.value : [];
         } finally {
-          dailyRecommendLoading = null;
+          if (epoch === dailyEpoch) {
+            dailyRecommendLoading = null;
+          }
         }
       })();
       return dailyRecommendLoading;
@@ -148,30 +177,30 @@ export const useDataStore = defineStore(
      * @param force - 是否强制刷新
      */
     const ensureCloudDailyDates = async (force = false): Promise<string[]> => {
-      const uid = user.profile?.userId ?? null;
-      if (uid == null) return [];
+      const uid = getCurrentDailyUid();
+      if (uid == null) {
+        if (dailyArchiveUserId !== null) resetDailyForUser(null);
+        return [];
+      }
       if (dailyArchiveUserId !== uid) {
-        dailyArchive = [];
-        dailyArchiveUserId = uid;
-        dailyRecommend.value = [];
-        dailyHistory.value = [];
-        cloudDailyDates.value = [];
-        cloudDailyTracks.value = {};
+        resetDailyForUser(uid);
       }
       if (!force && cloudDailyDates.value.length > 0) return cloudDailyDates.value;
       if (cloudDailyDatesLoading) return cloudDailyDatesLoading;
+      const epoch = dailyEpoch;
       cloudDailyDatesLoading = (async () => {
         try {
           const dates = await fetchDailyHistoryDates();
-          if (dailyArchiveUserId === uid) {
-            cloudDailyDates.value = dates;
-          }
+          if (epoch !== dailyEpoch || getCurrentDailyUid() !== uid) return [];
+          cloudDailyDates.value = dates;
           return cloudDailyDates.value;
         } catch (error) {
           console.warn("[data] cloud daily history dates failed:", error);
-          return cloudDailyDates.value;
+          return epoch === dailyEpoch ? cloudDailyDates.value : [];
         } finally {
-          cloudDailyDatesLoading = null;
+          if (epoch === dailyEpoch) {
+            cloudDailyDatesLoading = null;
+          }
         }
       })();
       return cloudDailyDatesLoading;
@@ -182,24 +211,31 @@ export const useDataStore = defineStore(
      * @param isoDate - YYYY-MM-DD 日期
      */
     const loadCloudDailyDetail = async (isoDate: string): Promise<Track[]> => {
-      const uid = user.profile?.userId ?? null;
-      if (uid == null) return [];
+      const uid = getCurrentDailyUid();
+      if (uid == null) {
+        if (dailyArchiveUserId !== null) resetDailyForUser(null);
+        return [];
+      }
+      if (dailyArchiveUserId !== uid) {
+        resetDailyForUser(uid);
+      }
       const existing = cloudDailyTracks.value[isoDate];
       if (existing && existing.length > 0) return existing;
       const inflight = cloudDailyDetailLoading.get(isoDate);
       if (inflight) return inflight;
+      const epoch = dailyEpoch;
       const task = (async () => {
         const cacheKey = `daily-cloud-detail:${uid}:${isoDate}`;
         try {
           const cached = await cacheDb.getItem<Track[]>(cacheKey).catch(() => null);
+          if (epoch !== dailyEpoch || getCurrentDailyUid() !== uid) return [];
           if (cached && cached.length > 0) {
-            if (dailyArchiveUserId === uid) {
-              cloudDailyTracks.value = { ...cloudDailyTracks.value, [isoDate]: cached };
-            }
+            cloudDailyTracks.value = { ...cloudDailyTracks.value, [isoDate]: cached };
             return cached;
           }
           const tracks = await fetchDailyHistoryDetail(isoDate);
-          if (tracks.length > 0 && dailyArchiveUserId === uid) {
+          if (epoch !== dailyEpoch || getCurrentDailyUid() !== uid) return [];
+          if (tracks.length > 0) {
             cloudDailyTracks.value = { ...cloudDailyTracks.value, [isoDate]: tracks };
             cacheDb.setItem(cacheKey, tracks).catch(() => {});
           }
@@ -208,7 +244,9 @@ export const useDataStore = defineStore(
           console.warn(`[data] cloud daily detail (${isoDate}) failed:`, error);
           return [];
         } finally {
-          cloudDailyDetailLoading.delete(isoDate);
+          if (epoch === dailyEpoch) {
+            cloudDailyDetailLoading.delete(isoDate);
+          }
         }
       })();
       cloudDailyDetailLoading.set(isoDate, task);

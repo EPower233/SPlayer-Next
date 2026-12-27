@@ -4,14 +4,18 @@ import type { Track } from "@shared/types/player";
 
 const mocks = vi.hoisted(() => ({
   relay_songlist_submit: vi.fn().mockResolvedValue({ code: 200 }),
+  relay_play_state_submit: vi.fn().mockResolvedValue({ code: 200 }),
   relay_play_pull: vi.fn(),
   songsByIds: vi.fn(),
   playFrom: vi.fn().mockResolvedValue(undefined),
   seek: vi.fn().mockResolvedValue(undefined),
   togetherActive: false,
+  multiTogetherActive: false,
   isLoggedIn: true,
   track: null as Track | null,
 }));
+
+const userId = ref<number | null>(10001);
 
 vi.mock("@/apis/netease", () => ({
   netease: {
@@ -21,7 +25,7 @@ vi.mock("@/apis/netease", () => ({
     relay_setting_show: vi.fn().mockResolvedValue({ code: 200, data: { groups: [] } }),
     relay_setting_update: vi.fn().mockResolvedValue({ code: 200 }),
     relay_songlist_submit: mocks.relay_songlist_submit,
-    relay_play_state_submit: vi.fn().mockResolvedValue({ code: 200 }),
+    relay_play_state_submit: mocks.relay_play_state_submit,
     relay_play_pull: mocks.relay_play_pull,
   },
 }));
@@ -31,11 +35,18 @@ vi.mock("@/apis/song/netease", () => ({
 }));
 
 vi.mock("@/stores/user", () => ({
-  useUserStore: () => ({ isLoggedIn: mocks.isLoggedIn }),
+  useUserStore: () => ({
+    isLoggedIn: mocks.isLoggedIn,
+    profile: userId.value != null ? { userId: userId.value } : null,
+  }),
 }));
 
 vi.mock("@/stores/together", () => ({
   useTogetherStore: () => ({ isActive: mocks.togetherActive }),
+}));
+
+vi.mock("@/stores/multiTogether", () => ({
+  useMultiTogetherStore: () => ({ isActive: mocks.multiTogetherActive }),
 }));
 
 vi.mock("@/stores/status", () => ({
@@ -89,7 +100,9 @@ describe("cross-device playback relay", () => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
     mocks.togetherActive = false;
+    mocks.multiTogetherActive = false;
     mocks.isLoggedIn = true;
+    userId.value = 10001;
     mocks.track = makeTrack("1001");
   });
 
@@ -171,5 +184,72 @@ describe("cross-device playback relay", () => {
     expect(res).toEqual({ ok: true, trackCount: 2, currentTitle: "Track 1002" });
     expect(mocks.playFrom).toHaveBeenCalledWith(expect.any(Array), { startIndex: 1 });
     expect(mocks.seek).toHaveBeenCalledWith(32_500);
+  });
+
+  it("接力拉取中途进入一起听或切换账号时取消续播且不覆盖队列", async () => {
+    const store = useRelayStore();
+    const pullDeferred = Promise.withResolvers<unknown>();
+    mocks.relay_play_pull.mockReturnValueOnce(pullDeferred.promise);
+    mocks.songsByIds.mockResolvedValue([makeTrack("1001"), makeTrack("1002")]);
+
+    const pending = store.pullAndContinue();
+    mocks.multiTogetherActive = true;
+    pullDeferred.resolve({
+      data: {
+        resources: [
+          { id: "1001", type: "SONG" },
+          { id: "1002", type: "SONG" },
+        ],
+        currentPlayState: { resourceId: "1002", progress: 33_000 },
+      },
+    });
+    const res = await pending;
+    expect(res.ok).toBe(false);
+    expect(mocks.playFrom).not.toHaveBeenCalled();
+    expect(mocks.seek).not.toHaveBeenCalled();
+  });
+
+  it("目标曲目缺失时返回错误且不将进度套用到其他歌曲", async () => {
+    const store = useRelayStore();
+    mocks.relay_play_pull.mockResolvedValueOnce({
+      data: {
+        resources: [
+          { id: "1001", type: "SONG" },
+          { id: "1002", type: "SONG" },
+        ],
+        currentPlayState: { resourceId: "1002", progress: 33_000 },
+      },
+    });
+    mocks.songsByIds.mockResolvedValueOnce([makeTrack("1001")]);
+
+    const res = await store.pullAndContinue();
+    expect(res.ok).toBe(false);
+    expect(mocks.playFrom).not.toHaveBeenCalled();
+    expect(mocks.seek).not.toHaveBeenCalled();
+  });
+
+  it("服务端接力总开关关闭时阻断队列上报与进度心跳", async () => {
+    const store = useRelayStore();
+    store.autoSubmitEnabled = true;
+    store.serverConfig = { enable: false, snapshotSize: 30, radioProgressInterval: 25 };
+
+    expect(await store.submitCurrentSnapshot()).toBe(false);
+    expect(await store.submitCurrentSnapshot(true)).toBe(false);
+    await store.submitPlayStateOnly();
+
+    expect(mocks.relay_songlist_submit).not.toHaveBeenCalled();
+    expect(mocks.relay_play_state_submit).not.toHaveBeenCalled();
+  });
+
+  it("切换账号时自动清空设备缓存并重置接力会话状态", async () => {
+    const store = useRelayStore();
+    store.devices = [{ id: "dev-a", name: "Phone A", osType: "iOS", enable: true }];
+    store.lastSyncedAt = 123456;
+
+    userId.value = 20002;
+    await nextTick();
+
+    expect(store.devices).toEqual([]);
+    expect(store.lastSyncedAt).toBeNull();
   });
 });

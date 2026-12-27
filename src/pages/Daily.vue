@@ -165,17 +165,29 @@ const handleMore = (key: string): void => {
   }
 };
 
+let dailyLoadToken = 0;
+
 watch(
-  () => user.isLoggedIn,
-  (loggedIn) => {
-    if (!loggedIn) {
+  () => [user.isLoggedIn, user.profile?.userId ?? null] as const,
+  ([loggedIn, uid], prev) => {
+    const token = ++dailyLoadToken;
+    const prevUid = prev?.[1] ?? null;
+    if (!loggedIn || uid === null) {
       loading.value = false;
+      loadingHistoryDate.value = null;
+      selectedKey.value = "today";
       return;
     }
-    if (data.dailyRecommend.length === 0) loading.value = true;
+    if (uid !== prevUid) {
+      selectedKey.value = "today";
+      loadingHistoryDate.value = null;
+    }
+    if (data.dailyRecommend.length === 0 || uid !== prevUid) loading.value = true;
     void data.ensureCloudDailyDates();
     data.ensureDailyRecommend().finally(() => {
-      loading.value = false;
+      if (token === dailyLoadToken) {
+        loading.value = false;
+      }
     });
   },
   { immediate: true },

@@ -16,6 +16,8 @@ let pool: Track[] = [];
 let history: Track[] = [];
 /** 续推在途 promise，并发复用 */
 let fetchingPromise: Promise<void> | null = null;
+/** FM 模式切换版本号，避免旧模式在途拉取污染新模式队列 */
+let fmEpoch = 0;
 
 /** 响应式历史栈长度，供播放器上一首按钮启用判断 */
 const historyCount = ref(0);
@@ -36,16 +38,20 @@ export const hasTracks = (): boolean => pool.length > 0;
 /** 拉一批新曲目追加到池末 */
 const fetchMore = (): Promise<void> => {
   if (fetchingPromise) return fetchingPromise;
+  const epoch = fmEpoch;
   fetchingPromise = (async () => {
     try {
       const more = (await fetchPersonalFm(useStatusStore().fmOptions)) ?? [];
+      if (epoch !== fmEpoch) return;
       const seen = new Set(pool.map((track) => track.id));
       const fresh = more.filter((track) => !seen.has(track.id));
       if (fresh.length > 0) pool = [...pool, ...fresh];
     } catch (error) {
       console.error("[fm] 拉取失败:", error);
     } finally {
-      fetchingPromise = null;
+      if (epoch === fmEpoch) {
+        fetchingPromise = null;
+      }
     }
   })();
   return fetchingPromise;
@@ -84,6 +90,8 @@ export const start = async (options?: PersonalFmOptions): Promise<Track | null> 
     const isDifferentMode =
       options.mode !== currentOptions.mode || options.submode !== currentOptions.submode;
     if (isDifferentMode) {
+      fmEpoch++;
+      fetchingPromise = null;
       status.fmOptions = { ...options };
       pool = [];
       history = [];
@@ -146,6 +154,7 @@ export const dislikeCurrent = async (playedSec?: number): Promise<Track | null> 
 
 /** 测试辅助：清空 FM 队列与回退栈 */
 export const resetForTest = (): void => {
+  fmEpoch++;
   pool = [];
   history = [];
   fetchingPromise = null;

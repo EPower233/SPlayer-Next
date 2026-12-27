@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { useRelayStore } from "@/stores/relay";
 import { useTogetherStore } from "@/stores/together";
+import { useMultiTogetherStore } from "@/stores/multiTogether";
 import { useUserStore } from "@/stores/user";
 import { toast } from "@/composables/useToast";
 
 const { t } = useI18n();
 const relay = useRelayStore();
 const together = useTogetherStore();
+const multiTogether = useMultiTogetherStore();
 const user = useUserStore();
+
+const anyTogetherActive = computed(() => together.isActive || multiTogether.isActive);
 
 watch(
   () => relay.dialogOpen,
@@ -63,7 +67,7 @@ const lastSyncLabel = computed(() => {
     <div v-else class="flex flex-col gap-4">
       <!-- 一起听冲突提示 -->
       <div
-        v-if="together.isActive"
+        v-if="anyTogetherActive"
         class="rounded-lg bg-amber-500/12 px-3 py-2 text-xs text-amber-600 dark:text-amber-400"
       >
         {{ t("relay.pausedDuringTogether") }}
@@ -89,7 +93,7 @@ const lastSyncLabel = computed(() => {
           type="primary"
           round
           :loading="relay.pulling"
-          :disabled="together.isActive"
+          :disabled="anyTogetherActive"
           @click="handlePull()"
         >
           <template #icon><IconLucideCloudDownload /></template>
@@ -99,7 +103,7 @@ const lastSyncLabel = computed(() => {
           variant="secondary"
           round
           :loading="relay.submitting"
-          :disabled="together.isActive"
+          :disabled="anyTogetherActive"
           @click="handlePushNow"
         >
           <template #icon><IconLucideCloudUpload /></template>
@@ -148,7 +152,7 @@ const lastSyncLabel = computed(() => {
                 size="small"
                 variant="secondary"
                 :loading="relay.pulling"
-                :disabled="together.isActive"
+                :disabled="anyTogetherActive"
                 @click="handlePull(device.id)"
               >
                 {{ t("relay.continueFromDevice") }}

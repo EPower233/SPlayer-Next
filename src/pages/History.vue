@@ -51,30 +51,93 @@ const cloudLoaded = reactive<Record<CloudRecordType, boolean>>({
   albums: false,
 });
 
+/** 当前云端历史归属账号标识（未登录为 null，用于跨账号严格隔离） */
+const currentCloudAccountKey = computed<string | null>(() =>
+  user.isLoggedIn ? String(user.profile?.userId ?? "__logged_in__") : null,
+);
+let cloudAccountEpoch = 0;
+const cloudReqTokens: Record<CloudRecordType, number> = {
+  songs: 0,
+  playlists: 0,
+  albums: 0,
+};
+
+/** 退出登录或切换账号时清空云端最近播放缓存并使在途请求失效 */
+const resetCloudRecords = (): void => {
+  cloudAccountEpoch++;
+  cloudSongs.value = [];
+  cloudPlaylists.value = [];
+  cloudAlbums.value = [];
+  cloudLoaded.songs = false;
+  cloudLoaded.playlists = false;
+  cloudLoaded.albums = false;
+  cloudLoading.value = false;
+};
+
 const loadCloudRecords = async (type: CloudRecordType = cloudType.value, force = false) => {
-  if (!user.isLoggedIn) return;
+  const accountKey = currentCloudAccountKey.value;
+  if (accountKey === null) return;
   if (!force && cloudLoaded[type]) return;
+  const epoch = cloudAccountEpoch;
+  const token = ++cloudReqTokens[type];
   cloudLoading.value = true;
   try {
     if (type === "songs") {
-      cloudSongs.value = await fetchCloudRecentSongs(100);
+      const songs = await fetchCloudRecentSongs(100);
+      if (
+        epoch !== cloudAccountEpoch ||
+        token !== cloudReqTokens[type] ||
+        currentCloudAccountKey.value !== accountKey
+      ) {
+        return;
+      }
+      cloudSongs.value = songs;
     } else if (type === "playlists") {
-      cloudPlaylists.value = await fetchCloudRecentPlaylists(50);
+      const playlists = await fetchCloudRecentPlaylists(50);
+      if (
+        epoch !== cloudAccountEpoch ||
+        token !== cloudReqTokens[type] ||
+        currentCloudAccountKey.value !== accountKey
+      ) {
+        return;
+      }
+      cloudPlaylists.value = playlists;
     } else {
-      cloudAlbums.value = await fetchCloudRecentAlbums(50);
+      const albums = await fetchCloudRecentAlbums(50);
+      if (
+        epoch !== cloudAccountEpoch ||
+        token !== cloudReqTokens[type] ||
+        currentCloudAccountKey.value !== accountKey
+      ) {
+        return;
+      }
+      cloudAlbums.value = albums;
     }
     cloudLoaded[type] = true;
   } catch (err) {
+    if (
+      epoch !== cloudAccountEpoch ||
+      token !== cloudReqTokens[type] ||
+      currentCloudAccountKey.value !== accountKey
+    ) {
+      return;
+    }
     toast.error(err instanceof Error ? err.message : String(err));
   } finally {
-    cloudLoading.value = false;
+    if (epoch === cloudAccountEpoch && token === cloudReqTokens[type]) {
+      cloudLoading.value = false;
+    }
   }
 };
 
 watch(
-  () => [activeScope.value, cloudType.value, user.isLoggedIn] as const,
-  ([scope, type, loggedIn]) => {
-    if (scope === "cloud" && loggedIn) {
+  () => [activeScope.value, cloudType.value, currentCloudAccountKey.value] as const,
+  ([scope, type, accountKey], prev) => {
+    const prevAccountKey = prev?.[2] ?? null;
+    if (accountKey !== prevAccountKey) {
+      resetCloudRecords();
+    }
+    if (scope === "cloud" && accountKey !== null) {
       void loadCloudRecords(type, false);
     }
   },
@@ -129,18 +192,24 @@ const handleClear = async (): Promise<void> => {
     history.clear();
     return;
   }
+  const targetType = cloudType.value;
+  const epoch = cloudAccountEpoch;
+  const accountKey = currentCloudAccountKey.value;
+  if (accountKey === null) return;
   const typeMap = {
     songs: "SONG",
     playlists: "PLAYLIST",
     albums: "ALBUM",
   } as const;
   try {
-    await clearCloudRecentRecords(typeMap[cloudType.value]);
-    if (cloudType.value === "songs") cloudSongs.value = [];
-    else if (cloudType.value === "playlists") cloudPlaylists.value = [];
+    await clearCloudRecentRecords(typeMap[targetType]);
+    if (epoch !== cloudAccountEpoch || currentCloudAccountKey.value !== accountKey) return;
+    if (targetType === "songs") cloudSongs.value = [];
+    else if (targetType === "playlists") cloudPlaylists.value = [];
     else cloudAlbums.value = [];
     toast.success(t("history.cloudCleared"));
   } catch (err) {
+    if (epoch !== cloudAccountEpoch || currentCloudAccountKey.value !== accountKey) return;
     toast.error(err instanceof Error ? err.message : String(err));
   }
 };

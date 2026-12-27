@@ -193,18 +193,61 @@ export const useRelayStore = defineStore(
     const lastSyncedAt = ref<number | null>(null);
     const lastError = ref("");
 
-    let sessionId = `sp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const createSessionId = (): string =>
+      `sp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    let sessionId = createSessionId();
     let installed = false;
+    let requestEpoch = 0;
+    let pullToken = 0;
     let progressTimer: ReturnType<typeof setInterval> | null = null;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    /** 读取当前登录账号标识（未登录为 null） */
+    const getCurrentUserKey = (): string | null => {
+      const user = useUserStore();
+      if (!user.isLoggedIn) return null;
+      const uid = user.profile?.userId;
+      return uid != null ? String(uid) : "__logged_in__";
+    };
 
     const isAnyTogetherActive = (): boolean =>
       useTogetherStore().isActive || useMultiTogetherStore().isActive;
 
+    const resetAccountState = (): void => {
+      requestEpoch++;
+      pullToken++;
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      devices.value = [];
+      serverConfig.value = {
+        enable: true,
+        radioProgressInterval: 25,
+        snapshotSize: DEFAULT_SNAPSHOT_SIZE,
+      };
+      loadingDevices.value = false;
+      pulling.value = false;
+      submitting.value = false;
+      lastSyncedAt.value = null;
+      lastError.value = "";
+      sessionId = createSessionId();
+    };
+
+    watch(getCurrentUserKey, (nextKey, prevKey) => {
+      if (nextKey !== prevKey) {
+        resetAccountState();
+      }
+    });
+
     const canUploadNow = (): boolean => {
       const user = useUserStore();
       const media = useMediaStore();
-      if (!user.isLoggedIn || !autoSubmitEnabled.value) return false;
+      // 对齐 Android utils.l4 + datasource.a：服务端 RelayConfigVO.enable 为总开关，关闭时阻断自动上传与进度上报
+      if (!user.isLoggedIn || !autoSubmitEnabled.value || !serverConfig.value.enable) {
+        return false;
+      }
       // 一起听进行中时暂停跨端接力上报（对齐 Android PlayContinueHandleImp）
       if (isAnyTogetherActive()) return false;
       if (!media.track || media.track.source !== "netease") return false;
@@ -213,11 +256,14 @@ export const useRelayStore = defineStore(
 
     /** 拉取服务端接力配置 */
     const fetchConfig = async (): Promise<void> => {
-      if (!useUserStore().isLoggedIn) return;
+      const startUserKey = getCurrentUserKey();
+      if (startUserKey === null) return;
+      const epoch = requestEpoch;
       try {
         const body = await neteaseApi.relay_config_get<{
           data?: Partial<RelayServerConfig>;
         }>();
+        if (epoch !== requestEpoch || getCurrentUserKey() !== startUserKey) return;
         if (body?.data) {
           serverConfig.value = {
             enable: body.data.enable ?? true,
@@ -238,24 +284,31 @@ export const useRelayStore = defineStore(
 
     /** 刷新账号下支持跨端接力的设备列表 */
     const refreshDevices = async (): Promise<void> => {
-      if (!useUserStore().isLoggedIn) {
+      const startUserKey = getCurrentUserKey();
+      if (startUserKey === null) {
         devices.value = [];
         return;
       }
+      const epoch = requestEpoch;
       loadingDevices.value = true;
       lastError.value = "";
       try {
         const body = await neteaseApi.relay_setting_show({ all: true, settingKey: "RELAY_SWITCH" });
+        if (epoch !== requestEpoch || getCurrentUserKey() !== startUserKey) return;
         devices.value = parseRelayDevices(body);
       } catch (err) {
+        if (epoch !== requestEpoch || getCurrentUserKey() !== startUserKey) return;
         lastError.value = err instanceof Error ? err.message : String(err);
       } finally {
-        loadingDevices.value = false;
+        if (epoch === requestEpoch) loadingDevices.value = false;
       }
     };
 
     /** 切换某设备的跨端接力开关 */
     const setDeviceRelayEnabled = async (deviceId: string, enable: boolean): Promise<boolean> => {
+      const startUserKey = getCurrentUserKey();
+      if (startUserKey === null) return false;
+      const epoch = requestEpoch;
       const prev = devices.value;
       devices.value = prev.map((d) => (d.id === deviceId ? { ...d, enable } : d));
       try {
@@ -264,10 +317,12 @@ export const useRelayStore = defineStore(
           enable,
           settingKey: "RELAY_SWITCH",
         });
-        return true;
+        return epoch === requestEpoch && getCurrentUserKey() === startUserKey;
       } catch (err) {
-        devices.value = prev;
-        lastError.value = err instanceof Error ? err.message : String(err);
+        if (epoch === requestEpoch && getCurrentUserKey() === startUserKey) {
+          devices.value = prev;
+          lastError.value = err instanceof Error ? err.message : String(err);
+        }
         return false;
       }
     };
@@ -275,17 +330,20 @@ export const useRelayStore = defineStore(
     /** 上报当前播放队列与播放状态 */
     const submitCurrentSnapshot = async (force = false): Promise<boolean> => {
       if (!force && !canUploadNow()) return false;
-      const user = useUserStore();
+      const startUserKey = getCurrentUserKey();
       const status = useStatusStore();
       const media = useMediaStore();
       if (
-        !user.isLoggedIn ||
+        startUserKey === null ||
+        !serverConfig.value.enable ||
         isAnyTogetherActive() ||
         !media.track ||
-        media.track.source !== "netease"
+        media.track.source !== "netease" ||
+        !/^\d+$/.test(media.track.id)
       ) {
         return false;
       }
+      const epoch = requestEpoch;
       const resources = buildRelayResourceWindow(
         queue.queue.value,
         status.playIndex,
@@ -312,20 +370,23 @@ export const useRelayStore = defineStore(
             },
           },
         });
+        if (epoch !== requestEpoch || getCurrentUserKey() !== startUserKey) return false;
         lastSyncedAt.value = Date.now();
         return true;
       } catch {
         return false;
       } finally {
-        submitting.value = false;
+        if (epoch === requestEpoch) submitting.value = false;
       }
     };
 
     /** 仅上报当前播放进度（心跳） */
     const submitPlayStateOnly = async (): Promise<void> => {
       if (!canUploadNow()) return;
+      const startUserKey = getCurrentUserKey();
       const media = useMediaStore();
-      if (!media.track) return;
+      if (startUserKey === null || !media.track) return;
+      const epoch = requestEpoch;
       const progress = Math.max(0, Math.round(playback.getCurrentTime()));
       try {
         await neteaseApi.relay_play_state_submit({
@@ -338,7 +399,9 @@ export const useRelayStore = defineStore(
             },
           },
         });
-        lastSyncedAt.value = Date.now();
+        if (epoch === requestEpoch && getCurrentUserKey() === startUserKey) {
+          lastSyncedAt.value = Date.now();
+        }
       } catch {
         // 心跳上报失败不打扰播放
       }
@@ -350,34 +413,64 @@ export const useRelayStore = defineStore(
     ): Promise<
       { ok: true; trackCount: number; currentTitle: string } | { ok: false; error: string }
     > => {
-      if (!useUserStore().isLoggedIn) {
+      const startUserKey = getCurrentUserKey();
+      if (startUserKey === null) {
         return { ok: false, error: "请先登录 NCM 账号" };
       }
       if (isAnyTogetherActive()) {
         return { ok: false, error: "请先退出一起听房间再拉取跨端进度" };
       }
+      const token = ++pullToken;
+      const epoch = requestEpoch;
+      const getAbortReason = (): string | null => {
+        if (token !== pullToken || epoch !== requestEpoch || getCurrentUserKey() !== startUserKey) {
+          return "账号或拉取状态已变化，已取消本次跨端接力";
+        }
+        if (isAnyTogetherActive()) {
+          return "已进入一起听房间，已取消本次跨端接力";
+        }
+        return null;
+      };
+
       pulling.value = true;
       lastError.value = "";
       try {
         const body = await neteaseApi.relay_play_pull(targetDeviceId ? { targetDeviceId } : {});
+        const abortedAfterPull = getAbortReason();
+        if (abortedAfterPull) return { ok: false, error: abortedAfterPull };
+
         const info = parseRelayPullInfo(body);
         if (!info || info.resourceIds.length === 0) {
           return { ok: false, error: "云端暂无可接力的播放进度" };
         }
-        if (info.sessionId) sessionId = info.sessionId;
         const tracks = await songsByIds(info.resourceIds);
+        const abortedAfterSongs = getAbortReason();
+        if (abortedAfterSongs) return { ok: false, error: abortedAfterSongs };
+
         if (tracks.length === 0) {
           return { ok: false, error: "未能获取接力曲目详情" };
         }
-        const targetIndex = info.currentResourceId
-          ? Math.max(
-              0,
-              tracks.findIndex((tr) => tr.id === info.currentResourceId),
-            )
+        const foundIndex = info.currentResourceId
+          ? tracks.findIndex((tr) => tr.id === info.currentResourceId)
           : 0;
+        if (info.currentResourceId && foundIndex === -1) {
+          return {
+            ok: false,
+            error: "云端当前播放曲目缺失或已下架，无法对齐播放进度",
+          };
+        }
+        const targetIndex = foundIndex;
+        if (info.sessionId) sessionId = info.sessionId;
+
         await player.playFrom(tracks, { startIndex: targetIndex });
+        const abortedAfterPlay = getAbortReason();
+        if (abortedAfterPlay) return { ok: false, error: abortedAfterPlay };
+
         if (info.progressMs > 1000) {
           await player.seek(info.progressMs);
+        }
+        if (getAbortReason()) {
+          return { ok: false, error: "跨端接力已被新状态中断" };
         }
         lastSyncedAt.value = Date.now();
         return {
@@ -387,10 +480,14 @@ export const useRelayStore = defineStore(
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        lastError.value = message;
+        if (token === pullToken && epoch === requestEpoch) {
+          lastError.value = message;
+        }
         return { ok: false, error: message };
       } finally {
-        pulling.value = false;
+        if (token === pullToken) {
+          pulling.value = false;
+        }
       }
     };
 
@@ -409,7 +506,6 @@ export const useRelayStore = defineStore(
       installed = true;
       const media = useMediaStore();
       const status = useStatusStore();
-      const user = useUserStore();
 
       watch(
         () => [media.track?.id, status.repeatMode, status.shuffleMode, autoSubmitEnabled.value],
@@ -417,9 +513,9 @@ export const useRelayStore = defineStore(
       );
 
       watch(
-        () => user.isLoggedIn,
-        (loggedIn) => {
-          if (loggedIn && autoSubmitEnabled.value) {
+        getCurrentUserKey,
+        (userKey) => {
+          if (userKey !== null && autoSubmitEnabled.value) {
             void fetchConfig();
           }
         },

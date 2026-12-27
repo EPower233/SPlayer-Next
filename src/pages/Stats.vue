@@ -35,21 +35,37 @@ const rankingTabs = computed(() => [
 const cloudRanking = shallowRef<CloudRankingItem[]>([]);
 const rankingLoading = ref(false);
 const rankingError = ref("");
+let rankingToken = 0;
+let lastRankingUid: number | null = null;
 
 const loadCloudRanking = async (): Promise<void> => {
-  const uid = user.profile?.userId;
-  if (!user.isLoggedIn || !uid) {
+  const token = ++rankingToken;
+  const uid = user.isLoggedIn ? (user.profile?.userId ?? null) : null;
+  const period = rankingPeriod.value;
+  if (uid === null) {
+    lastRankingUid = null;
     cloudRanking.value = [];
+    rankingError.value = "";
+    rankingLoading.value = false;
     return;
+  }
+  if (uid !== lastRankingUid) {
+    lastRankingUid = uid;
+    cloudRanking.value = [];
   }
   rankingLoading.value = true;
   rankingError.value = "";
   try {
-    cloudRanking.value = await fetchCloudPlayRanking(uid, rankingPeriod.value === "week" ? 1 : 0);
+    const list = await fetchCloudPlayRanking(uid, period === "week" ? 1 : 0);
+    if (token !== rankingToken || !user.isLoggedIn || user.profile?.userId !== uid) return;
+    cloudRanking.value = list;
   } catch (err) {
+    if (token !== rankingToken || !user.isLoggedIn || user.profile?.userId !== uid) return;
     rankingError.value = err instanceof Error ? err.message : String(err);
   } finally {
-    rankingLoading.value = false;
+    if (token === rankingToken) {
+      rankingLoading.value = false;
+    }
   }
 };
 
