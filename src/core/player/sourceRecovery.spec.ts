@@ -525,6 +525,21 @@ describe("一起听实际加载路径中的权限检查", () => {
     vi.spyOn(together, "isTrackAllowed").mockReturnValue(true);
     return together;
   };
+  it("网络错误后只有曲目元数据，远端切歌应返回失败并允许重载同一首", async () => {
+    await setup();
+    mocks.load.mockResolvedValueOnce({ success: false, error: "NETWORK_ERROR" });
+    expect(await player.applyTogetherTrack(1, true, 12_000)).toBe(false);
+    expect(media.track?.id).toBe("next");
+    expect(status.state).toBe("idle");
+    expect(status.trackLoading).toBe(false);
+    expect(await player.applyTogetherTrack(1, true, 14_000)).toBe(true);
+    expect(mocks.load).toHaveBeenLastCalledWith(
+      newUrl,
+      expect.objectContaining({ autoPlay: true, startPosition: 14_000 }),
+    );
+    expect(status.state).toBe("playing");
+  });
+
   it("手动点击受限曲不改变播放位置，前进和后退按各自方向跳过", async () => {
     const together = await setup();
     vi.spyOn(together, "canPlayTogether").mockImplementation((id) => id !== "next");

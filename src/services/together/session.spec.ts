@@ -248,6 +248,17 @@ function createHarness() {
     getQueueIds: () => tracks.map((t) => t.id),
     getPlayIndex: () => playIndex,
     isPlaying: () => playing,
+    /** 模拟先显示目标歌曲，再因网络错误回到空闲状态的播放器 */
+    failTrackLoad: async (index: number, autoPlay: boolean) => {
+      playIndex = index;
+      positionMs = 0;
+      playing = autoPlay;
+      controller.onPlaybackChanged({ ...getPlaybackSnapshot(), loading: true });
+      state = "idle";
+      playing = false;
+      controller.onPlaybackChanged(getPlaybackSnapshot());
+      return false;
+    },
     setNow: (ms: number) => {
       now = ms;
     },
@@ -1248,6 +1259,76 @@ describe("一起听实时消息", () => {
     expect(h.api.getPlaylist).toHaveBeenCalledTimes(1);
     expect(h.getPlayIndex()).toBe(2);
     expect(h.adapter.applyTrack).toHaveBeenCalledTimes(2);
+    expect(h.playReports).toHaveLength(1);
+  });
+
+  it.each(["PLAY", "PAUSE"] as const)("切歌断网后按快照重载同一目标并保留 %s", async (status) => {
+    const h = await setup();
+    const play = makePlay("GOTO", "3", status, 12_000, 1_700_000_000_055, FRIEND);
+    vi.mocked(h.adapter.applyTrack).mockImplementationOnce(h.failTrackLoad);
+    vi.mocked(h.api.getPlaylist).mockResolvedValue(makeList(["1", "2", "3"], [], play));
+    h.push({ kind: "play", play });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(h.playReports).toHaveLength(1);
+    expect(h.adapter.applyTrack).toHaveBeenCalledTimes(2);
+    expect(h.adapter.getPlaybackSnapshot()).toMatchObject({
+      songId: "3",
+      state: status === "PLAY" ? "playing" : "paused",
+      positionMs: 12_000,
+    });
+    await h.controller.pollOnce();
+    expect(h.adapter.applyTrack).toHaveBeenCalledTimes(2);
+    if (status === "PLAY") {
+      h.localPause();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(h.playReports.at(-1)?.action).toBe("PAUSE");
+    }
+  });
+
+  it("持续加载失败时不广播假暂停或零进度，较新的切歌仍可执行", async () => {
+    const h = await setup();
+    const play = makePlay("GOTO", "3", "PLAY", 12_000, 1_700_000_000_055, FRIEND);
+    const apply = vi.mocked(h.adapter.applyTrack);
+    const original = apply.getMockImplementation()!;
+    apply.mockImplementation(h.failTrackLoad);
+    vi.mocked(h.api.getPlaylist).mockResolvedValue(makeList(["1", "2", "3"], [], play));
+    h.push({ kind: "play", play });
+    await vi.advanceTimersByTimeAsync(6500);
+    h.advanceNow(6500);
+    h.push({ kind: "heartbeat", ignoreUserIds: [] });
+    await vi.advanceTimersByTimeAsync(250);
+    expect(h.playReports).toHaveLength(1);
+    expect(apply).toHaveBeenCalledTimes(2);
+    apply.mockImplementation(original);
+    h.push(go("1", 20));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(h.adapter.getPlaybackSnapshot()).toMatchObject({ songId: "1", playing: true });
+    expect(h.playReports).toHaveLength(1);
+  });
+
+  it.each(["网络恢复", "等待重试"])("%s后按原指令的实际流逝时间接回播放", async (mode) => {
+    const h = await setup();
+    const play = makePlay("GOTO", "3", "PLAY", 12_000, 1_700_000_000_050, FRIEND);
+    const apply = vi.mocked(h.adapter.applyTrack);
+    apply.mockImplementationOnce(h.failTrackLoad).mockImplementationOnce(h.failTrackLoad);
+    vi.mocked(h.api.getPlaylist).mockResolvedValue(makeList(["1", "2", "3"], [], play));
+    h.push({ kind: "play", play });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(apply).toHaveBeenCalledTimes(2);
+    const elapsed = mode === "网络恢复" ? 14_000 : 30_000;
+    h.advanceNow(elapsed);
+    if (mode === "网络恢复") {
+      h.controller.onNetworkAvailable();
+      await vi.advanceTimersByTimeAsync(60);
+    } else {
+      await h.controller.pollOnce();
+    }
+    expect(apply).toHaveBeenCalledTimes(3);
+    expect(h.adapter.getPlaybackSnapshot()).toMatchObject({
+      songId: "3",
+      playing: true,
+      positionMs: 12_000 + elapsed,
+    });
     expect(h.playReports).toHaveLength(1);
   });
 

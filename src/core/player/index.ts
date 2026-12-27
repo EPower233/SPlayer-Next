@@ -1487,6 +1487,7 @@ export const applyTogetherQueue = async (
  * @param index - 队列位置
  * @param autoPlay - 加载后是否开始播放
  * @param startPositionMs - 期望起始位置（毫秒）
+ * @returns 目标歌曲的音源是否已加载，不能仅凭乐观更新的曲目信息确认切歌
  */
 export const applyTogetherTrack = async (
   index: number,
@@ -1497,13 +1498,21 @@ export const applyTogetherTrack = async (
   if (index < 0 || index >= queue.queueLength.value) return false;
   status.fmMode = false;
   status.playIndex = index;
+  const target = status.currentTrack;
+  if (!target) return false;
   await loadTrack(
-    status.currentTrack,
+    target,
     status.currentPlaybackContext,
     autoPlay,
     startPositionMs && startPositionMs > 0 ? { startPosition: startPositionMs } : {},
   );
-  return true;
+  const active = useMediaStore().track;
+  return (
+    active?.id === target.id &&
+    active.source === target.source &&
+    !status.trackLoading &&
+    (status.state === "playing" || status.state === "paused")
+  );
 };
 
 /** 点播指定队列位置，受限曲目保留原下标并提示，点当前曲时仅恢复播放 */

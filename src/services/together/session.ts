@@ -82,6 +82,12 @@ export {
 const PLAY_RETRY_LIMIT = 2;
 /** 版本 0 为未发送过队列，本账号第一次提交从 1 开始 */
 const FIRST_LIST_VERSION = 1;
+/** 同一条切歌指令经快照重试仍失败时，避免每轮对账都重新加载和提示 */
+const LOAD_RETRY_INTERVAL_MS = 30_000;
+
+/** 歌曲信息已更新，但本地没有可控制的音源 */
+const isUnloaded = (snapshot: TogetherLocalSnapshot): boolean =>
+  !snapshot.loading && (snapshot.state === "idle" || snapshot.state === "stopped");
 
 /** NCM 双人一起听会话控制器，隔离状态机逻辑与具体 UI / 播放器实现 */
 export class TogetherSessionController {
@@ -131,6 +137,7 @@ export class TogetherSessionController {
   private mode: TogetherPlayMode = "ORDER_LOOP";
   private versions: TogetherVersion[] = [];
   private serverSeq = -1;
+  private failedLoad: { serverSeq: number; retryAt: number } | null = null;
   private clientSeq = 0;
   private serverClockOffset: number | null = null;
 
@@ -737,6 +744,12 @@ export class TogetherSessionController {
 
     if (!this.isExpecting()) this.expect = null;
 
+    // 加载失败回到空闲态不代表用户主动暂停，不能把失败状态广播给好友
+    if (isUnloaded(snapshot) && (old.loading || snapshot.state === "idle")) {
+      if (this.pendingOut?.target === snapshot.songId) this.pendingOut = null;
+      return;
+    }
+
     const classified = classifyLocalPlaybackChange(
       old,
       snapshot,
@@ -809,9 +822,10 @@ export class TogetherSessionController {
     this.scheduleReplace();
   }
 
-  /** 网络恢复时重新申请已断开的订阅，已在线的连接只做快照对账 */
+  /** 网络恢复时允许立即按快照重试加载，仅对断开的推送重新订阅 */
   public onNetworkAvailable(): void {
     if (this.state !== "active") return;
+    if (this.failedLoad) this.failedLoad.retryAt = 0;
     if (this.pushDisconnected || !this.unsubscribePush) this.subscribePush(this.generation);
     this.wakePoll();
   }
@@ -985,7 +999,7 @@ export class TogetherSessionController {
       return;
     }
     const local = this.player.getPlaybackSnapshot();
-    if (local.loading || !this.roomOrder().includes(local.songId)) return;
+    if (local.loading || isUnloaded(local) || !this.roomOrder().includes(local.songId)) return;
     this.lastProgressReply = this.clock();
     this.pendingOut = {
       roomId: this.roomId,
@@ -1185,6 +1199,7 @@ export class TogetherSessionController {
     this.mode = "ORDER_LOOP";
     this.versions = [];
     this.serverSeq = -1;
+    this.failedLoad = null;
     this.chatRoomId = "";
     this.lastProgressReply = -Infinity;
     this.clientSeq = 0;
@@ -1258,8 +1273,9 @@ export class TogetherSessionController {
     const accepted = await this.applyList(r.playlist, r.reportedPlay ?? null, gen);
     if (!accepted || !this.isCurrent(gen, "starting")) return false;
     if (r.reportedPlay) {
-      await this.applyPlay(r.reportedPlay, true, gen);
+      const applied = await this.applyPlay(r.reportedPlay, true, gen);
       if (!this.isCurrent(gen, "starting")) return false;
+      if (applied) this.serverSeq = Math.max(this.serverSeq, r.reportedPlay.serverSeq);
     }
     if (!this.resuming) {
       void this.api.sendSyncNotice(this.roomId);
@@ -1609,9 +1625,15 @@ export class TogetherSessionController {
     return false;
   }
 
-  /** 在房间与播放器队列都包含目标时应用已过滤的播放指令或初始快照 */
+  /** 应用房间指令或初始快照，音源未就绪时允许按同一序号重新加载 */
   private async applyPlay(c: TogetherReportedPlay, force: boolean, gen: number): Promise<boolean> {
-    if (force) this.serverSeq = Math.max(this.serverSeq, c.serverSeq);
+    const retrying = this.failedLoad?.serverSeq === c.serverSeq;
+    if (
+      this.failedLoad &&
+      (c.serverSeq < this.failedLoad.serverSeq ||
+        (retrying && this.clock() < this.failedLoad.retryAt))
+    )
+      return false;
     if (force && c.userId === this.me) {
       // 重启恢复时从服务端最后收到的本端指令继续编号
       this.clientSeq = Math.max(this.clientSeq, c.clientSeq + 1);
@@ -1634,7 +1656,7 @@ export class TogetherSessionController {
     const on = c.status === "PLAY";
     const absolute =
       target === requested
-        ? clampProgress(c.progressMs + (on ? this.sinceServer(c.serverSeq, force) : 0))
+        ? clampProgress(c.progressMs + (on ? this.sinceServer(c.serverSeq, force || retrying) : 0))
         : 0;
     const position = this.privileges.toLocal(target, absolute, false);
     this.expect = {
@@ -1644,11 +1666,20 @@ export class TogetherSessionController {
       seeking: false,
     };
 
-    if (target !== this.local.songId) {
+    if (target !== this.local.songId || isUnloaded(this.local)) {
       this.pendingSeek = { songId: target, positionMs: position, at: this.clock(), playing: on };
-      if (!(await this.player.applyTrack(idx, on, position))) return false;
+      const loaded = await this.player.applyTrack(idx, on, position);
       if (gen !== this.generation) return false;
       this.local = this.player.getPlaybackSnapshot();
+      if (!loaded) {
+        if (isUnloaded(this.local)) {
+          this.failedLoad = {
+            serverSeq: c.serverSeq,
+            retryAt: retrying ? this.clock() + LOAD_RETRY_INTERVAL_MS : 0,
+          };
+        }
+        return false;
+      }
     } else {
       const localPosition = this.privileges.toLocal(target, position, !!this.local.trialClip);
       const drift = Math.abs(this.local.positionMs - localPosition);
@@ -1669,6 +1700,7 @@ export class TogetherSessionController {
       if (gen !== this.generation) return false;
       this.local = this.player.getPlaybackSnapshot();
     }
+    this.failedLoad = null;
     await this.tryFlushPendingSeek();
     if (gen === this.generation) this.trialGuard.watchTrial(this.player.getPlaybackSnapshot());
     return gen === this.generation;
