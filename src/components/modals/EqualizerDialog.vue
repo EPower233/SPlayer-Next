@@ -1,40 +1,17 @@
 <script setup lang="ts">
 import type { EqualizerPreset, EqualizerSettings } from "@shared/types/settings";
+import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
-
-const EQ_PRESETS: Record<Exclude<EqualizerPreset, "custom">, number[]> = {
-  flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-  pop: [-1, 2, 4, 5, 3, 1, -1, -1, 0, 1],
-  rock: [4, 3, -2, -3, -1, 2, 4, 5, 5, 5],
-  classical: [4, 3, 2, 1, -1, -1, 0, 2, 3, 4],
-  electronic: [4, 3, 1, -2, -2, 1, 2, 3, 4, 5],
-  bass: [6, 5, 4, 2, 0, -1, -2, -3, -3, -3],
-  vocal: [-2, -1, -1, 1, 3, 3, 2, 1, 0, -1],
-  dance: [4, 5, 3, 0, 1, 3, 4, 4, 3, 0],
-  soft: [3, 1, 0, 2, 3, 2, 1, 2, 3, 4],
-};
-
-const EQ_PRESET_ORDER: EqualizerPreset[] = [
-  "flat",
-  "pop",
-  "rock",
-  "classical",
-  "electronic",
-  "bass",
-  "vocal",
-  "dance",
-  "soft",
-  "custom",
-];
-
-const matchPreset = (bands: number[]): EqualizerPreset => {
-  for (const [name, preset] of Object.entries(EQ_PRESETS)) {
-    if (preset.length === bands.length && preset.every((v, i) => Math.abs(v - bands[i]) < 0.01)) {
-      return name as EqualizerPreset;
-    }
-  }
-  return "custom";
-};
+import {
+  EQ_PRESETS,
+  EQ_PRESET_ORDER,
+  applyEffectiveEqualizer,
+  clearTrackEqualizerOverride,
+  matchEqPreset,
+  saveTrackEqualizerOverride,
+  smartEqState,
+  type BuiltinEqualizerPreset,
+} from "@/services/smartEq";
 
 defineProps<{ open: boolean }>();
 
@@ -42,6 +19,7 @@ const emit = defineEmits<{ "update:open": [value: boolean] }>();
 
 const { t } = useI18n();
 const settings = useSettingsStore();
+const media = useMediaStore();
 
 const presetOptions = computed(() =>
   EQ_PRESET_ORDER.map((key) => ({
@@ -62,24 +40,67 @@ const pendingEqualizer = shallowRef<EqualizerSettings>();
 const equalizer = computed(() => pendingEqualizer.value ?? settings.system.player.equalizer);
 const bandPreview = reactive<Partial<Record<number, number>>>({});
 const preampPreview = ref<number>();
-const localBands = computed(() =>
-  equalizer.value.bands.map((gain, index) => bandPreview[index] ?? gain),
+
+const currentTrack = computed(() => media.track);
+const isUsingRuntimeCurve = computed(
+  () =>
+    equalizer.value.enabled &&
+    (smartEqState.mode === "smart" || smartEqState.mode === "track-override"),
 );
-const localPreamp = computed(() => preampPreview.value ?? equalizer.value.preamp);
+
+const displayBands = computed(() =>
+  isUsingRuntimeCurve.value ? smartEqState.bands : equalizer.value.bands,
+);
+const displayPreamp = computed(() =>
+  isUsingRuntimeCurve.value ? smartEqState.preamp : equalizer.value.preamp,
+);
+const localBands = computed(() =>
+  displayBands.value.map((gain, index) => bandPreview[index] ?? gain),
+);
+const localPreamp = computed(() => preampPreview.value ?? displayPreamp.value);
 
 const enabled = computed({
   get: () => equalizer.value.enabled,
   set: (value: boolean) => void saveEqualizer({ enabled: value }),
 });
 
-const currentPreset = computed(() => equalizer.value.preset);
+const smartEnabled = computed({
+  get: () => Boolean(equalizer.value.smartEnabled),
+  set: (value: boolean) =>
+    void saveEqualizer({ smartEnabled: value, ...(value ? { enabled: true } : {}) }),
+});
+
+const currentPreset = computed<EqualizerPreset>(() =>
+  isUsingRuntimeCurve.value ? smartEqState.preset : equalizer.value.preset,
+);
+
+const statusSummary = computed(() => {
+  if (!enabled.value) return "";
+  if (smartEqState.loading) return t("equalizer.smart.matching");
+  if (smartEqState.mode === "track-override") return t("equalizer.smart.trackOverrideActive");
+  if (smartEqState.mode === "smart") {
+    const presetLabel = t(`equalizer.preset.${smartEqState.preset}`);
+    const sourceKey =
+      smartEqState.source === "ncm-smart"
+        ? "equalizer.smart.sourceNcm"
+        : smartEqState.source === "wiki-genre"
+          ? "equalizer.smart.sourceWiki"
+          : "equalizer.smart.sourceLocal";
+    return t("equalizer.smart.matchedSummary", {
+      preset: presetLabel,
+      source: t(sourceKey),
+    });
+  }
+  if (smartEnabled.value) return t("equalizer.smart.fallbackManual");
+  return "";
+});
 
 /**
  * 将频段、预设和前级作为一份配置保存，等待期间保留最新选择
  * @param changes - 此次编辑的均衡器字段
  */
 const saveEqualizer = async (changes: Partial<EqualizerSettings>): Promise<void> => {
-  const next = {
+  const next: EqualizerSettings = {
     ...equalizer.value,
     ...changes,
     bands: [...(changes.bands ?? equalizer.value.bands)],
@@ -87,6 +108,7 @@ const saveEqualizer = async (changes: Partial<EqualizerSettings>): Promise<void>
   pendingEqualizer.value = next;
   try {
     await settings.setSystem("player.equalizer", next);
+    await applyEffectiveEqualizer(currentTrack.value);
   } finally {
     if (pendingEqualizer.value === next) pendingEqualizer.value = undefined;
   }
@@ -94,11 +116,18 @@ const saveEqualizer = async (changes: Partial<EqualizerSettings>): Promise<void>
 
 /**
  * 切换预设并同时应用它的频段
+ * 智能模式或单曲记忆生效时，选预设直接作为当前曲目的专属 EQ
  * @param key - 选择的预设
  */
 const applyPreset = (key: EqualizerPreset): void => {
   if (!enabled.value) return;
-  void saveEqualizer(key === "custom" ? { preset: key } : { preset: key, bands: EQ_PRESETS[key] });
+  const bands =
+    key === "custom" ? [...localBands.value] : [...EQ_PRESETS[key as BuiltinEqualizerPreset]];
+  if (currentTrack.value && (smartEnabled.value || smartEqState.hasTrackOverride)) {
+    void saveTrackEqualizerOverride(currentTrack.value, key, bands, localPreamp.value);
+    return;
+  }
+  void saveEqualizer(key === "custom" ? { preset: key } : { preset: key, bands });
 };
 
 /**
@@ -107,9 +136,14 @@ const applyPreset = (key: EqualizerPreset): void => {
  * @param value - 松手时的增益
  */
 const onBandCommit = (index: number, value: number): void => {
-  const bands = [...equalizer.value.bands];
+  const bands = [...displayBands.value];
   bands[index] = value;
-  void saveEqualizer({ bands, preset: matchPreset(bands) });
+  const preset = matchEqPreset(bands);
+  if (currentTrack.value && (smartEnabled.value || smartEqState.hasTrackOverride)) {
+    void saveTrackEqualizerOverride(currentTrack.value, preset, bands, localPreamp.value);
+  } else {
+    void saveEqualizer({ bands, preset });
+  }
   delete bandPreview[index];
 };
 
@@ -118,15 +152,49 @@ const onBandCommit = (index: number, value: number): void => {
  * @param value - 松手时的前级增益
  */
 const onPreampCommit = (value: number): void => {
-  void saveEqualizer({ preamp: value });
+  if (currentTrack.value && (smartEnabled.value || smartEqState.hasTrackOverride)) {
+    void saveTrackEqualizerOverride(
+      currentTrack.value,
+      currentPreset.value,
+      displayBands.value,
+      value,
+    );
+  } else {
+    void saveEqualizer({ preamp: value });
+  }
   preampPreview.value = undefined;
 };
 
-const formatDb = (value: number): string => `${value > 0 ? "+" : ""}${value}dB`;
+const formatDb = (value: number): string => {
+  const rounded = Math.round(value * 10) / 10;
+  return `${rounded > 0 ? "+" : ""}${rounded}dB`;
+};
+
+/** 记住当前歌曲专属 EQ */
+const handleSaveTrackEq = (): void => {
+  if (!enabled.value || !currentTrack.value) return;
+  void saveTrackEqualizerOverride(
+    currentTrack.value,
+    currentPreset.value,
+    localBands.value,
+    localPreamp.value,
+  );
+};
+
+/** 清除当前歌曲专属 EQ，恢复智能或全局预设 */
+const handleClearTrackEq = (): void => {
+  if (!currentTrack.value) return;
+  void clearTrackEqualizerOverride(currentTrack.value);
+};
 
 /** 同时恢复频段和前级的默认值 */
 const handleReset = (): void => {
-  if (enabled.value) void saveEqualizer({ preset: "flat", bands: EQ_PRESETS.flat, preamp: 0 });
+  if (!enabled.value) return;
+  if (currentTrack.value && smartEqState.hasTrackOverride) {
+    void clearTrackEqualizerOverride(currentTrack.value);
+    return;
+  }
+  void saveEqualizer({ preset: "flat", bands: [...EQ_PRESETS.flat], preamp: 0 });
 };
 </script>
 
@@ -134,15 +202,15 @@ const handleReset = (): void => {
   <SDialog
     :open="open"
     :title="t('equalizer.title')"
-    width="540px"
+    width="580px"
     @update:open="emit('update:open', $event)"
   >
     <div class="flex flex-col gap-3">
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-3">
         <span class="text-sm text-on-surface-variant">
           {{ t("equalizer.preset.label") }}
         </span>
-        <div class="w-38">
+        <div class="w-42">
           <SSelect
             :model-value="currentPreset"
             :options="presetOptions"
@@ -150,9 +218,40 @@ const handleReset = (): void => {
             @update:model-value="applyPreset($event as EqualizerPreset)"
           />
         </div>
+        <div class="flex items-center gap-2 ml-1">
+          <span class="text-sm text-on-surface-variant">
+            {{ t("equalizer.smart.label") }}
+          </span>
+          <SSwitch :model-value="smartEnabled" @update:model-value="smartEnabled = $event" />
+        </div>
         <div class="flex-1" />
         <SSwitch :model-value="enabled" @update:model-value="enabled = $event" />
       </div>
+
+      <div
+        v-if="enabled && (statusSummary || currentTrack)"
+        class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-container-low/70 px-3 py-2 text-xs text-on-surface-variant"
+      >
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="truncate">
+            {{ statusSummary || t("equalizer.smart.tip") }}
+          </span>
+        </div>
+        <div v-if="currentTrack" class="flex items-center gap-1.5 shrink-0">
+          <SButton
+            v-if="smartEqState.hasTrackOverride"
+            size="small"
+            variant="secondary"
+            @click="handleClearTrackEq"
+          >
+            {{ t("equalizer.smart.clearTrack") }}
+          </SButton>
+          <SButton v-else size="small" variant="secondary" @click="handleSaveTrackEq">
+            {{ t("equalizer.smart.rememberTrack") }}
+          </SButton>
+        </div>
+      </div>
+
       <SCard
         class="flex items-stretch gap-1 transition-opacity"
         :class="enabled ? '' : 'opacity-50 pointer-events-none'"
@@ -166,7 +265,7 @@ const handleReset = (): void => {
               :model-value="localPreamp"
               :min="PREAMP_MIN"
               :max="PREAMP_MAX"
-              :step="1"
+              :step="0.5"
               :show-popover="false"
               vertical
               center-fill
@@ -196,7 +295,7 @@ const handleReset = (): void => {
               :model-value="localBands[index]"
               :min="BAND_MIN"
               :max="BAND_MAX"
-              :step="1"
+              :step="0.5"
               :show-popover="false"
               vertical
               center-fill

@@ -1,6 +1,6 @@
 import type { Track } from "@shared/types/player";
 import { ErrorCode } from "@shared/types/errors";
-import type { QualityLevel } from "@/utils/quality";
+import { toBaseQualityLevel, type QualityLevel } from "@/utils/quality";
 import { qqmusicCall } from "@/apis/qqmusic";
 
 export type QQMusicPlayUrlResult =
@@ -33,7 +33,7 @@ export const resolveQQMusicUrl = async (
     const body = await qqmusicCall<SongUrlResponse>("song_url", {
       mid: track.id,
       mediaMid: track.mediaId,
-      level: songLevel,
+      level: toBaseQualityLevel(songLevel),
     });
 
     const item = body?.data?.[0];

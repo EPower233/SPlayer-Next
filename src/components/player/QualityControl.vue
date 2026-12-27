@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import type { SSelectOption } from "@/components/ui/SSelect.vue";
-import type { QualityLevel } from "@/utils/quality";
+import { getQualityLabel, toBaseQualityLevel, type QualityLevel } from "@/utils/quality";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
-import { getQualityLabel } from "@/utils/quality";
 import * as player from "@/core/player";
 import { isPlatform } from "@shared/types/platform";
 
@@ -20,14 +19,31 @@ const canSwitchQuality = computed(() => isPlatform(media.track?.source) && !medi
 const quality = computed(() => media.detail?.quality ?? media.track?.quality);
 const qualityLabel = computed(() => getQualityLabel(quality.value));
 
-/** 音质偏好下拉选项 */
-const qualityOptions = computed<SSelectOption[]>(() => [
-  { value: "lq", label: t("settings.songLevel.lq") },
-  { value: "sq", label: t("settings.songLevel.sq") },
-  { value: "hq", label: t("settings.songLevel.hq") },
-  { value: "lossless", label: t("settings.songLevel.lossless") },
-  { value: "hi-res", label: t("settings.songLevel.hi-res") },
-]);
+/** 音质偏好下拉选项（NCM 曲目解锁高阶母带与环绕声档位） */
+const qualityOptions = computed<SSelectOption[]>(() => {
+  const base: SSelectOption[] = [
+    { value: "lq", label: t("settings.songLevel.lq") },
+    { value: "sq", label: t("settings.songLevel.sq") },
+    { value: "hq", label: t("settings.songLevel.hq") },
+    { value: "lossless", label: t("settings.songLevel.lossless") },
+    { value: "hi-res", label: t("settings.songLevel.hi-res") },
+  ];
+  if (media.track?.source === "netease") {
+    base.push(
+      { value: "jyeffect", label: t("settings.songLevel.jyeffect") },
+      { value: "sky", label: t("settings.songLevel.sky") },
+      { value: "jymaster", label: t("settings.songLevel.jymaster") },
+      { value: "vivid", label: t("settings.songLevel.vivid") },
+    );
+  }
+  return base;
+});
+
+const selectedLevel = computed(() =>
+  media.track?.source === "netease"
+    ? settings.player.songLevel
+    : toBaseQualityLevel(settings.player.songLevel),
+);
 
 const chipBase =
   "inline-flex min-w-9 shrink-0 items-center justify-center px-2 py-1 leading-none rounded-md border border-solid text-xs";
@@ -42,7 +58,7 @@ const onQualityChange = (value: string | number | boolean): void => {
 <template>
   <SPopselect
     v-if="canSwitchQuality && media.track"
-    :model-value="settings.player.songLevel"
+    :model-value="selectedLevel"
     :options="qualityOptions"
     side="top"
     :side-offset="8"

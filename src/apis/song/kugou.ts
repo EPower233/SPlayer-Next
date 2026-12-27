@@ -1,7 +1,7 @@
 import type { Track } from "@shared/types/player";
 import type { KGSongUrlResponse } from "@shared/types/platform/kugou";
 import { ErrorCode } from "@shared/types/errors";
-import { getQualityLevel, type QualityLevel } from "@/utils/quality";
+import { getQualityLevel, toBaseQualityLevel, type QualityLevel } from "@/utils/quality";
 import { kugouCall } from "@/apis/kugou";
 
 export type KugouPlayUrlResult =
@@ -10,9 +10,10 @@ export type KugouPlayUrlResult =
 const QUALITY_ORDER: QualityLevel[] = ["lq", "sq", "hq", "lossless", "hi-res"];
 
 const clampQuality = (requested: QualityLevel, track: Track): QualityLevel => {
+  const baseRequested = toBaseQualityLevel(requested);
   const available = getQualityLevel(track.quality);
   return QUALITY_ORDER[
-    Math.min(QUALITY_ORDER.indexOf(requested), QUALITY_ORDER.indexOf(available))
+    Math.min(QUALITY_ORDER.indexOf(baseRequested), QUALITY_ORDER.indexOf(available))
   ];
 };
 

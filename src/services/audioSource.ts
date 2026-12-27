@@ -1,6 +1,6 @@
 import type { Track, TrackSource } from "@shared/types/player";
 import type { Platform } from "@shared/types/platform";
-import type { QualityLevel } from "@/utils/quality";
+import { toBaseQualityLevel, type QualityLevel } from "@/utils/quality";
 import { streamingSourceForTrack } from "@shared/utils/streamingSource";
 import { useSettingsStore } from "@/stores/settings";
 import { usePluginsStore } from "@/stores/plugins";
@@ -106,7 +106,7 @@ export const resolveByPlugin = async (
       const res = await window.api.plugins.resolveUrl({
         pluginId: origin.pluginId,
         source: origin.source,
-        quality,
+        quality: toBaseQualityLevel(quality),
         musicInfo: { ...origin.musicInfo, songmid: origin.musicInfo.id },
       });
       const current = plugins.list.find((info) => info.manifest.id === origin.pluginId);
@@ -175,7 +175,7 @@ export const resolveByPlugin = async (
       const res = await window.api.plugins.resolveUrl({
         pluginId: plugin.manifest.id,
         source: pluginSource,
-        quality,
+        quality: toBaseQualityLevel(quality),
         musicInfo,
       });
       if (res?.url) {

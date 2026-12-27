@@ -1,7 +1,32 @@
 import type { AudioQuality } from "@shared/types/player";
+import type { PluginQuality } from "@shared/types/plugin";
 
-/** 音质等级 */
-export type QualityLevel = "hi-res" | "lossless" | "hq" | "sq" | "lq";
+/** NCM 高阶扩展音质档位 */
+export type NeteaseExtendedQualityLevel = "jyeffect" | "sky" | "jymaster" | "vivid";
+
+/** 音质等级（兼容基础五档与 NCM 高阶四档） */
+export type QualityLevel = PluginQuality | NeteaseExtendedQualityLevel;
+
+/** NCM 高阶扩展音质集合 */
+export const NETEASE_EXTENDED_QUALITIES: ReadonlySet<QualityLevel> = new Set([
+  "jyeffect",
+  "sky",
+  "jymaster",
+  "vivid",
+]);
+
+/** 判断是否为 NCM 高阶扩展音质 */
+export const isNeteaseExtendedQuality = (
+  level: QualityLevel,
+): level is NeteaseExtendedQualityLevel => NETEASE_EXTENDED_QUALITIES.has(level);
+
+/**
+ * 将扩展音质平滑映射到通用五档（供 QM / KG / 插件 / 下载复用）
+ * @param level - 用户选择的音质档位
+ * @returns 通用五档音质
+ */
+export const toBaseQualityLevel = (level: QualityLevel): PluginQuality =>
+  isNeteaseExtendedQuality(level) ? "hi-res" : level;
 
 /** 无损编解码器 */
 const LOSSLESS_CODECS = new Set(["flac", "alac", "ape", "wav", "aiff", "wavpack", "tta"]);
@@ -15,6 +40,10 @@ export const isLosslessCodec = (codec: string): boolean => LOSSLESS_CODECS.has(c
 
 /** 等级短码文案 */
 export const QUALITY_LABELS: Record<QualityLevel, string> = {
+  jymaster: "Master",
+  sky: "Sky",
+  jyeffect: "Surround",
+  vivid: "Vivid",
   "hi-res": "Hi-Res",
   lossless: "Lossless",
   hq: "HQ",
@@ -24,6 +53,10 @@ export const QUALITY_LABELS: Record<QualityLevel, string> = {
 
 /** 等级完整文案 */
 const QUALITY_FULL_LABELS: Record<QualityLevel, string> = {
+  jymaster: "Master",
+  sky: "Immersive Surround",
+  jyeffect: "HD Surround",
+  vivid: "Vivid Spatial",
   "hi-res": "Hi-Res",
   lossless: "Lossless",
   hq: "High Quality",
@@ -36,7 +69,7 @@ const QUALITY_FULL_LABELS: Record<QualityLevel, string> = {
  * @param quality - AudioQuality；undefined / 无 codec 时按最低档处理
  * @returns 音质等级
  */
-export const getQualityLevel = (quality: AudioQuality | undefined): QualityLevel => {
+export const getQualityLevel = (quality: AudioQuality | undefined): PluginQuality => {
   if (!quality || !quality.codec || quality.codec === "unknown") return "lq";
   const isLossless = isLosslessCodec(quality.codec);
   if (isLossless) {

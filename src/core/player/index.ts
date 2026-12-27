@@ -45,6 +45,7 @@ import {
 } from "@/services/nextTrackPreloader";
 import { getNextTrackCandidate } from "./candidate";
 import { installPlayStats, onTrackEnded } from "./stats";
+import { applyEffectiveEqualizer } from "@/services/smartEq";
 import { useFavorite } from "@/composables/useFavorite";
 import { extractColorFromUrl } from "@/utils/color";
 import { handleError, isSkippableError } from "@/utils/errors";
@@ -1898,6 +1899,21 @@ export const initPlayer = async (): Promise<void> => {
   installNextTrackPreloadWatchers(together);
   // 订阅主进程下发的歌词偏移变化
   const media = useMediaStore();
+  // 按曲目与均衡器设置联动应用智能动态 EQ 与单曲 EQ 记忆
+  watch(
+    [
+      () => media.track,
+      () => settings.system.player.equalizer.enabled,
+      () => settings.system.player.equalizer.smartEnabled,
+      () => settings.system.player.equalizer.preset,
+      () => settings.system.player.equalizer.preamp,
+      () => settings.system.player.equalizer.bands,
+    ],
+    () => {
+      void applyEffectiveEqualizer(media.track);
+    },
+    { deep: true },
+  );
   // 当前歌曲喜欢状态变化时同步到托盘菜单
   const fav = useFavorite();
   watch(

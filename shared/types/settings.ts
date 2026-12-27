@@ -22,12 +22,29 @@ export type EqualizerPreset =
   | "bass"
   | "vocal"
   | "dance"
-  | "soft";
+  | "soft"
+  | "acg"
+  | "ballad"
+  | "bass_treble"
+  | "blues"
+  | "chinese"
+  | "country"
+  | "downtempo"
+  | "heavy_metal"
+  | "hiphop"
+  | "jazz"
+  | "live"
+  | "mid"
+  | "soft_bass"
+  | "soft_treble"
+  | "strong_bass";
 
 /** 均衡器配置 */
 export interface EqualizerSettings {
   /** 是否启用均衡器 */
   enabled: boolean;
+  /** 是否启用按曲智能动态 EQ */
+  smartEnabled?: boolean;
   /** 当前选中的预设 */
   preset: EqualizerPreset;
   /** 10 频段增益（dB），范围 [-15, 15]，对应 31/62/125/250/500/1k/2k/4k/8k/16k Hz */

@@ -57,6 +57,8 @@ import song_download_url from "./song_download_url";
 import song_simi_get from "./song_simi_get";
 import song_wiki_info from "./song_wiki_info";
 import song_dynamic_cover from "./song_dynamic_cover";
+import smart_sound_get from "./smart_sound_get";
+import song_diy_sound_param from "./song_diy_sound_param";
 import playmode_intelligence from "./playmode_intelligence";
 import personal_fm from "./personal_fm";
 import fm_trash from "./fm_trash";
@@ -150,6 +152,8 @@ export const modules: Record<string, NeteaseModule> = {
   song_simi_get,
   song_wiki_info,
   song_dynamic_cover,
+  smart_sound_get,
+  song_diy_sound_param,
   playmode_intelligence,
   personal_fm,
   personal_fm_mode: personal_fm,

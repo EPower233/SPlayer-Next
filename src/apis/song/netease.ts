@@ -1,6 +1,6 @@
 import type { Track } from "@shared/types/player";
 import { ErrorCode } from "@shared/types/errors";
-import type { QualityLevel } from "@/utils/quality";
+import { isNeteaseExtendedQuality, type QualityLevel } from "@/utils/quality";
 import { netease as neteaseApi, neteaseCall } from "@/apis/netease";
 import { isExplicitNeteaseAuthFailure } from "@/apis/neteaseAuth";
 import { songsToTracks } from "@/utils/format/netease";
@@ -24,6 +24,10 @@ const NETEASE_LEVEL: Record<QualityLevel, string> = {
   hq: "exhigh",
   lossless: "lossless",
   "hi-res": "hires",
+  jyeffect: "jyeffect",
+  sky: "sky",
+  jymaster: "jymaster",
+  vivid: "vivid",
 };
 
 export type NeteasePlayUrlResult =
@@ -75,14 +79,26 @@ export const resolveNeteaseUrl = async (
   songLevel: QualityLevel,
   recovery?: NeteaseSessionRecovery,
 ): Promise<NeteasePlayUrlResult> => {
-  const request = async (): Promise<NeteasePlayUrlResult> => {
+  const requestLevel = async (level: QualityLevel): Promise<NeteasePlayUrlResult> => {
     const requestedAt = Date.now();
     const body = await neteaseCall<{ data?: unknown[] }>(
       "song_url",
-      { id: track.id, level: NETEASE_LEVEL[songLevel] },
+      { id: track.id, level: NETEASE_LEVEL[level] },
       { notifyAuthFailure: false },
     );
     return classifyNeteasePlayUrl(body?.data?.[0], requestedAt);
+  };
+
+  const request = async (): Promise<NeteasePlayUrlResult> => {
+    const primary = await requestLevel(songLevel);
+    // 高阶音质（母带 / 环绕声 / 臻品全景声）部分曲目缺失时平滑降级到 Hi-Res
+    if (isNeteaseExtendedQuality(songLevel) && (!primary.available || primary.isTrial)) {
+      const fallback = await requestLevel("hi-res");
+      if (fallback.available && (!fallback.isTrial || !primary.available)) {
+        return fallback;
+      }
+    }
+    return primary;
   };
 
   let result: NeteasePlayUrlResult | null = null;

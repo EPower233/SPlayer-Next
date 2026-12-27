@@ -24,6 +24,7 @@ export const defaultSystemConfig: SystemConfig = {
     keepScreenAwake: false,
     equalizer: {
       enabled: false,
+      smartEnabled: false,
       preset: "flat",
       bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       preamp: 0,

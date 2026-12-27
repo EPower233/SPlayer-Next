@@ -1,6 +1,6 @@
 import type { Track } from "@shared/types/player";
 import type { DownloadRequest, DownloadTagOptions, DownloadTask } from "@shared/types/download";
-import { QUALITY_LABELS, type QualityLevel } from "@/utils/quality";
+import { QUALITY_LABELS, toBaseQualityLevel, type QualityLevel } from "@/utils/quality";
 import { useSettingsStore } from "@/stores/settings";
 import { toast } from "@/composables/useToast";
 
@@ -41,7 +41,7 @@ export const useDownload = () => {
   const prepareRequest = (track: Track, opts: EnqueueOptions): DownloadRequest | null => {
     if (track.source === "local") return null;
     const download = useSettingsStore().system.download;
-    const level = opts.quality ?? download.quality;
+    const level = toBaseQualityLevel(opts.quality ?? download.quality);
     const tagOptions: DownloadTagOptions = {
       embedCover: download.embedCover,
       embedMeta: download.embedMeta,
