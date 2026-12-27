@@ -803,7 +803,36 @@
     "empty": "还没有播放记录，先去随便听点什么吧",
     "clear": "清空历史",
     "clearConfirmTitle": "清空播放历史",
-    "clearConfirmContent": "确认清空全部播放历史吗？此操作不可撤销！"
+    "clearConfirmContent": "确认清空全部播放历史吗？此操作不可撤销！",
+    "cloudClearConfirmContent": "确认清空 NCM 云端当前分类的最近播放记录吗？此操作将同步到云端且不可撤销！",
+    "cloudNeedLogin": "登录 NCM 账号后查看云端最近播放记录",
+    "cloudCleared": "已清空云端最近播放记录",
+    "tabs": {
+      "local": "本地记录",
+      "cloud": "云端同步"
+    },
+    "cloudTabs": {
+      "songs": "单曲",
+      "playlists": "歌单",
+      "albums": "专辑"
+    }
+  },
+  "relay": {
+    "title": "跨端播放接力",
+    "needLogin": "登录 NCM 账号后可使用跨端播放进度与队列接力",
+    "pausedDuringTogether": "当前正在进行一起听，跨端播放接力上报已自动暂停",
+    "autoSubmitTitle": "自动上报播放队列与进度",
+    "autoSubmitDesc": "播放 NCM 歌曲时自动向云端同步当前队列和毫秒级进度，方便在手机或其他设备上无缝继续",
+    "lastSynced": "最近同步：{time}",
+    "pullNow": "拉取云端进度并继续播放",
+    "pushNow": "立即同步本机进度",
+    "devicesTitle": "账号下的接力设备",
+    "noDevices": "暂未获取到其他已开启接力的设备，仍可直接尝试拉取最新云端进度",
+    "continueFromDevice": "接力此设备",
+    "pullSuccess": "已接力播放「{title}」（共 {count} 首）",
+    "pushSuccess": "已将当前队列与播放进度同步至云端",
+    "pushFailed": "当前曲目不支持同步或上报失败",
+    "actionFailed": "操作失败，请稍后重试"
   },
   "download": {
     "title": "下载管理",
@@ -2666,7 +2695,14 @@
     "favoriteHour": "你最喜欢在 {hour}:00 听歌，共计 {count} 首",
     "noPlayHistory": "暂无播放时段数据",
     "listeningActivity": "聆听足迹",
-    "last90Days": "近 90 天"
+    "last90Days": "近 90 天",
+    "cloudRanking": {
+      "title": "NCM 云端听歌排行",
+      "subtitle": "同步自云端官方听歌排行数据",
+      "week": "最近一周",
+      "all": "所有时间",
+      "empty": "暂无云端听歌排行数据（如账号开启了听歌排行隐私限制也会为空）"
+    }
   },
   "errors": {
     "PERMISSION_DENIED": "当前账号没有执行此操作的权限",

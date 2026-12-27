@@ -19,6 +19,7 @@ import { useStatusStore } from "@/stores/status";
 import { getActivePinia } from "pinia";
 import { getTogetherTrackIneligibleReason } from "@shared/types/together";
 import { useTogetherStore } from "@/stores/together";
+import { useRelayStore } from "@/stores/relay";
 import { useStreamingStore } from "@/stores/streaming";
 import { usePluginsStore } from "@/stores/plugins";
 import { useHistoryStore } from "@/stores/history";
@@ -1930,6 +1931,8 @@ export const initPlayer = async (): Promise<void> => {
   // 安装 NCM 双人一起听同步服务
   const together = useTogetherStore();
   together.install();
+  // 安装跨端播放接力同步服务（一起听期间自动静默）
+  useRelayStore().install();
   installNextTrackPreloadWatchers(together);
   // 订阅主进程下发的歌词偏移变化
   const media = useMediaStore();

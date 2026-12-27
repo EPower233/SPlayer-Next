@@ -803,7 +803,36 @@
     "empty": "No playback history yet — play something to get started",
     "clear": "Clear history",
     "clearConfirmTitle": "Clear Play History",
-    "clearConfirmContent": "Clear all play history? This cannot be undone."
+    "clearConfirmContent": "Clear all play history? This cannot be undone.",
+    "cloudClearConfirmContent": "Clear your NCM cloud recent history for this category? This syncs to the cloud and cannot be undone.",
+    "cloudNeedLogin": "Sign in to your NCM account to view cloud recent playback history",
+    "cloudCleared": "Cloud playback history cleared",
+    "tabs": {
+      "local": "Local",
+      "cloud": "Cloud Sync"
+    },
+    "cloudTabs": {
+      "songs": "Songs",
+      "playlists": "Playlists",
+      "albums": "Albums"
+    }
+  },
+  "relay": {
+    "title": "Cross-Device Relay",
+    "needLogin": "Sign in to your NCM account to sync playback queue and progress across devices",
+    "pausedDuringTogether": "Listen Together is active — cross-device relay uploads are automatically paused",
+    "autoSubmitTitle": "Auto-sync queue & progress",
+    "autoSubmitDesc": "Automatically sync NCM queue and playback position so you can continue seamlessly on mobile or desktop",
+    "lastSynced": "Last synced: {time}",
+    "pullNow": "Pull & Continue Playback",
+    "pushNow": "Sync Now",
+    "devicesTitle": "Relay Devices",
+    "noDevices": "No other relay devices listed yet — you can still pull the latest cloud session directly",
+    "continueFromDevice": "Continue",
+    "pullSuccess": "Resumed \"{title}\" ({count} tracks)",
+    "pushSuccess": "Current queue and progress synced to cloud",
+    "pushFailed": "Current track cannot be synced or upload failed",
+    "actionFailed": "Action failed, please try again"
   },
   "download": {
     "title": "Downloads",
@@ -2666,7 +2695,14 @@
     "favoriteHour": "You listen most often at {hour}:00, with {count} tracks in total",
     "noPlayHistory": "No listening-hour data yet",
     "listeningActivity": "Listening Activity",
-    "last90Days": "Last 90 days"
+    "last90Days": "Last 90 days",
+    "cloudRanking": {
+      "title": "NCM Cloud Listening Ranking",
+      "subtitle": "Synced from your official cloud listening history",
+      "week": "Past Week",
+      "all": "All Time",
+      "empty": "No cloud listening ranking available (check privacy settings if restricted)"
+    }
   },
   "errors": {
     "PERMISSION_DENIED": "This account does not have permission to perform this action",

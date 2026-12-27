@@ -229,6 +229,8 @@ const playerBarInnerClass = computed(() => {
   <MusicCommentsDialog />
   <!-- 音乐百科与相似推荐弹窗 -->
   <SongWikiDialog />
+  <!-- 跨端播放接力弹窗 -->
+  <PlayRelayDialog />
   <!-- 输出信息弹窗 -->
   <AudioInfoDialog />
   <!-- 人声分离弹窗 -->

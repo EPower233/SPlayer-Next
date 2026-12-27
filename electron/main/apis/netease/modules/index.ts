@@ -105,6 +105,8 @@ import artist_sub from "./artist_sub";
 import artist_sublist from "./artist_sublist";
 import { togetherModules } from "./listen_together";
 import { privateMessageModules } from "./private_message";
+import { playRecordModules } from "./play_record_manage";
+import { relayModules } from "./play_relay";
 
 export const modules: Record<string, NeteaseModule> = {
   captcha_sent,
@@ -213,4 +215,6 @@ export const modules: Record<string, NeteaseModule> = {
 
   ...togetherModules,
   ...privateMessageModules,
+  ...playRecordModules,
+  ...relayModules,
 };

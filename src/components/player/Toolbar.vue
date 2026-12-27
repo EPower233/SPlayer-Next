@@ -4,6 +4,8 @@ import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
 import { useTogetherStore } from "@/stores/together";
+import { useRelayStore } from "@/stores/relay";
+import { useUserStore } from "@/stores/user";
 import * as player from "@/core/player";
 import { VOLUME_STEP, volumeGainToPosition, volumePositionToGain } from "@/utils/volume";
 import IconLucideSliders from "~icons/lucide/sliders-horizontal";
@@ -15,6 +17,7 @@ import IconLucideRepeat2 from "~icons/lucide/repeat-2";
 import IconLucideRadio from "~icons/lucide/radio";
 import IconLucideAudioWaveform from "~icons/lucide/audio-waveform";
 import IconLucideBookOpen from "~icons/lucide/book-open";
+import IconLucideLaptop from "~icons/lucide/laptop";
 import IconLucideUsers from "~icons/lucide/users";
 
 const props = withDefaults(
@@ -30,6 +33,8 @@ const status = useStatusStore();
 const media = useMediaStore();
 const settings = useSettingsStore();
 const together = useTogetherStore();
+const relay = useRelayStore();
+const user = useUserStore();
 const { isDesktopLyricOpen } = storeToRefs(settings);
 
 const buttonType = computed<"default" | "cover">(() => (props.cover ? "cover" : "default"));
@@ -90,6 +95,12 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => [
   { key: "abLoop", label: t("abLoop.title"), icon: IconLucideRepeat2 },
   { key: "autoClose", label: t("autoClose.title"), icon: IconLucideClock },
   {
+    key: "relay",
+    label: t("relay.title"),
+    icon: IconLucideLaptop,
+    show: user.isLoggedIn,
+  },
+  {
     key: "together",
     label: t("together.title"),
     icon: IconLucideUsers,
@@ -109,6 +120,7 @@ const onMoreMenuSelect = (key: string): void => {
   else if (key === "speed") speedOpen.value = true;
   else if (key === "abLoop") abLoopOpen.value = true;
   else if (key === "autoClose") autoCloseOpen.value = true;
+  else if (key === "relay") relay.dialogOpen = true;
   else if (key === "together") together.dialogOpen = true;
 };
 </script>

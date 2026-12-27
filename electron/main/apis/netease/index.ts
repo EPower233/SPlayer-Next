@@ -16,6 +16,8 @@ import { resetWebClientSession } from "./core/webClient";
 import { modules } from "./modules";
 import { TOGETHER_MODULE_NAMES } from "./modules/listen_together";
 import { PRIVATE_MESSAGE_MODULE_NAMES } from "./modules/private_message";
+import { PLAY_RECORD_MODULE_NAMES } from "./modules/play_record_manage";
+import { RELAY_MODULE_NAMES } from "./modules/play_relay";
 import { neteaseLog } from "@main/utils/logger";
 import { createAndroidOption, createOption, type Query } from "./core/option";
 import { API_DOMAIN, DOMAIN } from "./core/config";
@@ -96,6 +98,8 @@ const NON_CACHEABLE: ReadonlySet<string> = new Set([
   "comment_action",
   ...TOGETHER_MODULE_NAMES,
   ...PRIVATE_MESSAGE_MODULE_NAMES,
+  ...PLAY_RECORD_MODULE_NAMES,
+  ...RELAY_MODULE_NAMES,
 ]);
 
 /** 无需初始化平台匿名登录态的公开接口 */
