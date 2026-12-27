@@ -5,6 +5,17 @@ export interface RequestResponse {
   cookie: string[];
 }
 
+/** 还原跟听参与标识的十进制原文，避免大整数在 JSON 解析后丢失精度 */
+export const reviveFollowId = (
+  key: string,
+  value: unknown,
+  context?: { source?: string },
+): unknown => {
+  if (key !== "relatedUniqueId" || typeof value !== "number") return value;
+  if (context?.source && /^\d+$/.test(context.source)) return context.source;
+  return Number.isSafeInteger(value) && value >= 0 ? String(value) : undefined;
+};
+
 /** 非 200 响应抛出的错误 */
 export class NeteaseRequestError extends Error {
   readonly response: RequestResponse;

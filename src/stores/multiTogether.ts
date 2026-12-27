@@ -114,6 +114,14 @@ const confirmRoom = (body: unknown, mode: ExtendedTogetherMode, target?: string)
   throw new Error(roomFailureMessage(body, fallback));
 };
 
+/** 跟听的参与标识仅对本次入房有效，不能用房号或账号代替 */
+const readFollowUniqueId = (body: unknown): string | undefined => {
+  const data = asRecord(asRecord(body)?.data);
+  const id = asRecord(data?.roomPrivilege)?.relatedUniqueId;
+  if (typeof id === "number" && Number.isSafeInteger(id) && id >= 0) return String(id);
+  return typeof id === "string" && id.trim() ? id : undefined;
+};
+
 /** 判断接口异常是否表示一起听房间已结束（NCM 业务码 488） */
 export const isRoomEndedError = (err: unknown): boolean => {
   const obj = asRecord(err);
@@ -162,7 +170,7 @@ export const parseRoomMembers = (rawList: unknown): TogetherMember[] => {
     const obj = asRecord(item);
     if (!obj) continue;
     const u = asRecord(obj.userInfo) ?? asRecord(obj.user) ?? obj;
-    const userId = String(u.userId ?? u.id ?? "").trim();
+    const userId = String(u.userId ?? u.uid ?? u.id ?? "").trim();
     if (!userId || seen.has(userId)) continue;
     seen.add(userId);
     members.push({
@@ -182,19 +190,23 @@ export const parseMultiChatMessages = (rawList: unknown): MultiRoomChatMessage[]
     const obj = asRecord(item);
     if (!obj) continue;
     const u = asRecord(obj.user) ?? asRecord(obj.fromUser) ?? {};
-    const content = String(obj.content ?? obj.msg ?? obj.text ?? "").trim();
+    const text = asRecord(obj.imChatRoomMsgBody)?.text ?? obj.content ?? obj.msg ?? obj.text;
+    const content = typeof text === "string" ? text.trim() : "";
     if (!content) continue;
     const time = Number(obj.time ?? obj.sendTime ?? Date.now()) || Date.now();
-    const userId = String(u.userId ?? obj.userId ?? "");
-    const id = String(obj.msgId ?? obj.id ?? `${userId}-${time}-${content.slice(0, 12)}`);
+    const userId = String(u.userId ?? obj.sendUid ?? obj.userId ?? "");
+    const id = String(
+      asRecord(obj.serverExt)?.msgId ??
+        obj.msgId ??
+        obj.id ??
+        `${userId}-${time}-${content.slice(0, 12)}`,
+    );
+    const avatar = u.avatarUrl ?? obj.avatarUrl;
     messages.push({
       id,
       userId,
       nickname: String(u.nickname ?? obj.nickname ?? userId ?? "听友"),
-      avatarUrl:
-        typeof u.avatarUrl === "string"
-          ? u.avatarUrl.replace(/^http:\/\//i, "https://")
-          : undefined,
+      avatarUrl: typeof avatar === "string" ? avatar.replace(/^http:\/\//i, "https://") : undefined,
       content,
       time,
     });
@@ -235,9 +247,11 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
   let heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
   let sessionToken = 0;
   let boundUserId: string | null = null;
+  let followUniqueId: string | undefined;
   let lastSyncedSongId = "";
   let heartbeatCycleCount = 0;
   let multiRequestId = 0;
+  let detailsRequestId = 0;
   let playbackRevision = 0;
 
   /** 读取当前登录账号标识（动态调用 store 以兼容响应式换号与测试 mock） */
@@ -266,9 +280,11 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     }
   };
 
+  /** 清理会话标识和定时器，防止跨房间或换号后复用 */
   const resetSession = (): void => {
     sessionToken++;
     boundUserId = null;
+    followUniqueId = undefined;
     stopTimers();
     state.value = "idle";
     mode.value = null;
@@ -348,23 +364,31 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     }
   };
 
-  /** 拉取多人房成员与聊天历史 */
+  /** 只采纳本房间的在线成员快照，账号在其他设备切房时不能混入新房成员 */
+  const applyMultiMembers = (body: unknown, targetRoomId: string): void => {
+    const snapshot = asRecord(asRecord(asRecord(body)?.data)?.multiLtRoomSnapshot);
+    if (
+      !snapshot ||
+      (snapshot.roomId ?? asRecord(snapshot.multiRoomInfoDTO)?.roomId) !== targetRoomId
+    )
+      return;
+    const list = asRecord(snapshot.multiLtRoomUserAgg)?.onlineUserInfos;
+    if (Array.isArray(list)) members.value = parseRoomMembers(list);
+  };
+
+  /** 并行拉取房间快照和历史记录，忽略被后一次刷新取代的响应 */
   const refreshMultiDetails = async (targetRoomId: string, token: number): Promise<void> => {
     if (!isActiveSessionValid(token, targetRoomId)) return;
+    const requestId = ++detailsRequestId;
     const [usersRes, msgRes] = await Promise.allSettled([
-      neteaseApi.together_multi_users({ roomId: targetRoomId, limit: 50 }),
+      neteaseApi.together_multi_status({}),
       neteaseApi.together_multi_msg_history({ roomId: targetRoomId, limit: 30 }),
     ]);
-    if (!isActiveSessionValid(token, targetRoomId)) return;
-    if (usersRes.status === "fulfilled") {
-      const data = asRecord(usersRes.value?.data) ?? asRecord(usersRes.value);
-      const list = data?.users ?? data?.userList ?? data?.members ?? data?.list;
-      const parsed = parseRoomMembers(list);
-      if (parsed.length > 0) members.value = parsed;
-    }
+    if (requestId !== detailsRequestId || !isActiveSessionValid(token, targetRoomId)) return;
+    if (usersRes.status === "fulfilled") applyMultiMembers(usersRes.value, targetRoomId);
     if (msgRes.status === "fulfilled") {
       const data = asRecord(msgRes.value?.data) ?? asRecord(msgRes.value);
-      const list = data?.msgs ?? data?.messages ?? data?.list;
+      const list = data?.records ?? data?.msgs ?? data?.messages ?? data?.list;
       const parsed = parseMultiChatMessages(list);
       if (parsed.length > 0) chatMessages.value = parsed;
     }
@@ -441,6 +465,56 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     return nextSec;
   };
 
+  /** 跟听 488 也可能表示参与标识失效，通过状态接口确认房间再决定是否结束 */
+  const checkFollowMembership = async (token: number, targetRoomId: string): Promise<number> => {
+    const status = await neteaseApi.follow_listen_status({}).catch(() => null);
+    if (!isActiveSessionValid(token, targetRoomId)) return 0;
+    const data = asRecord(status?.data);
+    if (status?.code !== 200 || !data || !("roomInfo" in data)) return DEFAULT_HEARTBEAT_SEC;
+    const room = asRecord(data.roomInfo);
+    if (data.roomInfo === null || (room?.roomId && room.roomId !== targetRoomId)) {
+      handleRoomEnded("follow");
+      return 0;
+    }
+    if (room?.roomId !== targetRoomId) return DEFAULT_HEARTBEAT_SEC;
+    const id = readFollowUniqueId(status);
+    if (id && id !== followUniqueId) {
+      followUniqueId = id;
+      return DEFAULT_HEARTBEAT_SEC;
+    }
+    // 同一标识已被拒绝，保留退出入口，不持续发起无效心跳
+    toast.warning(i18n.global.t("together.follow.syncStopped"));
+    return 0;
+  };
+
+  /** 合并跟听首次和定时心跳的错误处理，避免把参与标识失效误判为退房 */
+  const refreshFollowHeartbeat = async (
+    token: number,
+    targetRoomId: string,
+    reportPlayback: boolean,
+  ): Promise<number> => {
+    const track = useMediaStore().track;
+    const body = await neteaseApi
+      .follow_listen_heartbeat({
+        roomId: targetRoomId,
+        bizUniqueId: followUniqueId,
+        ...(reportPlayback && track && isTogetherEligibleTrack(track)
+          ? {
+              songId: track.id,
+              progress: Math.max(0, Math.round(playback.getCurrentTime())),
+              playing: useStatusStore().isPlaying,
+            }
+          : {}),
+      })
+      .catch((error: unknown) => {
+        if (isRoomEndedError(error)) return { code: TOGETHER_ROOM_ENDED_CODE };
+        throw error;
+      });
+    if (!isActiveSessionValid(token, targetRoomId)) return 0;
+    if (isRoomEndedError(body)) return checkFollowMembership(token, targetRoomId);
+    return applyFollowHeartbeat(body, token, targetRoomId);
+  };
+
   /** 应用一次跟听房心跳与歌单响应 */
   const applyFollowHeartbeat = async (
     body: unknown,
@@ -450,10 +524,6 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     if (!isActiveSessionValid(token, expectedRoomId)) return 0;
     const raw = asRecord(body);
     if (!raw) return DEFAULT_HEARTBEAT_SEC;
-    if (Number(raw.code) === TOGETHER_ROOM_ENDED_CODE) {
-      handleRoomEnded("follow");
-      return 0;
-    }
     const data = asRecord(raw.data) ?? raw;
     const songId = String(
       data.songId ?? asRecord(data.playingSong)?.songId ?? asRecord(data.currentSong)?.id ?? "",
@@ -486,6 +556,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     return DEFAULT_HEARTBEAT_SEC;
   };
 
+  /** 只在原房间和原账号仍有效时上报下一次心跳 */
   const scheduleNextHeartbeat = (delaySec: number, token: number, targetRoomId: string): void => {
     stopTimers();
     if (!isActiveSessionValid(token, targetRoomId) || delaySec <= 0) return;
@@ -496,16 +567,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
         if (currentMode === "multi") {
           await refreshMultiHeartbeat(token, targetRoomId);
         } else if (currentMode === "follow") {
-          const media = useMediaStore();
-          const status = useStatusStore();
-          const res = await neteaseApi.follow_listen_heartbeat({
-            roomId: targetRoomId,
-            ...(media.track?.source === "netease" ? { songId: media.track.id } : {}),
-            progress: Math.round(playback.getCurrentTime()),
-            playStatus: status.isPlaying ? "PLAY" : "PAUSE",
-          });
-          if (!isActiveSessionValid(token, targetRoomId)) return;
-          const next = await applyFollowHeartbeat(res, token, targetRoomId);
+          const next = await refreshFollowHeartbeat(token, targetRoomId, true);
           if (next > 0 && isActiveSessionValid(token, targetRoomId)) {
             scheduleNextHeartbeat(next, token, targetRoomId);
           }
@@ -594,6 +656,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       });
       if (!isSessionValid(token)) return false;
       const newRoomId = confirmRoom(res, "multi");
+      applyMultiMembers(res, newRoomId);
       roomId.value = newRoomId;
       creatorId.value = String(useUserStore().profile?.userId ?? "");
       state.value = "active";
@@ -632,6 +695,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       });
       if (!isSessionValid(token)) return false;
       roomId.value = confirmRoom(ack, "multi", targetRoomId);
+      applyMultiMembers(ack, targetRoomId);
       state.value = "active";
       await refreshMultiHeartbeat(token, targetRoomId);
       if (!isActiveSessionValid(token, targetRoomId)) return false;
@@ -670,6 +734,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       });
       if (!isSessionValid(token)) return false;
       const newRoomId = confirmRoom(res, "follow");
+      followUniqueId = readFollowUniqueId(res);
       roomId.value = newRoomId;
       creatorId.value = String(useUserStore().profile?.userId ?? "");
       state.value = "active";
@@ -699,12 +764,12 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       });
       if (!isSessionValid(token)) return false;
       roomId.value = confirmRoom(res, "follow", targetRoomId);
+      followUniqueId = readFollowUniqueId(res);
       state.value = "active";
-      const hb = await neteaseApi.follow_listen_heartbeat({ roomId: targetRoomId });
+      const nextSec = await refreshFollowHeartbeat(token, targetRoomId, false);
       if (!isActiveSessionValid(token, targetRoomId)) return false;
-      const nextSec = await applyFollowHeartbeat(hb, token, targetRoomId);
-      if (!isActiveSessionValid(token, targetRoomId)) return false;
-      if (nextSec > 0) scheduleNextHeartbeat(nextSec, token, targetRoomId);
+      if (nextSec === 0) return true;
+      scheduleNextHeartbeat(nextSec, token, targetRoomId);
       toast.success("已加入跟听房间");
       return true;
     } catch (err) {
@@ -885,7 +950,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
         if (currentMode === "multi") {
           await neteaseApi.together_multi_exit({ roomId: currentRoomId, exitType: "NORMAL_END" });
         } else if (currentMode === "follow") {
-          await neteaseApi.follow_listen_exit({ roomId: currentRoomId, exitType: "NORMAL_END" });
+          await neteaseApi.follow_listen_exit({ roomId: currentRoomId, uniqueId: followUniqueId });
         }
       }
     } catch {

@@ -2857,6 +2857,7 @@
     "follow": {
       "createFailed": "NCM 未确认创建跟听房，请检查当前房间状态",
       "badge": "跟听房间",
+      "syncStopped": "跟听同步已暂停，房间仍在。请退出房间后重新加入",
       "inRoom": "跟听模式进行中",
       "createAction": "创建跟听房",
       "recommendCurrent": "向房主推荐当前歌曲"

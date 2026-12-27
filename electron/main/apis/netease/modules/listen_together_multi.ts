@@ -127,13 +127,14 @@ export const together_multi_played_songs: NeteaseModule = (query, request) =>
     createMultiOption(query),
   );
 
-/** 拉取多人房聊天历史 */
+/** 历史记录的分页参数必须使用 JSON，首屏不携带游标 */
 export const together_multi_msg_history: NeteaseModule = (query, request) =>
   request(
     "/api/listen/together/multi/match/msg/history",
     {
       roomId: String(query.roomId ?? ""),
-      limit: Number(query.limit ?? 30),
+      direction: 0,
+      page: JSON.stringify({ size: Number(query.limit ?? 30) }),
     },
     createMultiOption(query),
   );

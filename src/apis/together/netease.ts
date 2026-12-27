@@ -143,9 +143,10 @@ const parseVersions = (v: unknown): TogetherVersion[] | null => {
   return out;
 };
 
-/** 房间 ID 与聊天室 ID 分开解析，缺少后者仍允许通过快照同步 */
+/** 普通一起听状态同时包含多人房，双人会话不能接管这类房号 */
 const parseRoom = (v: unknown): TogetherRoom | null => {
   if (!isRecord(v)) return null;
+  if (v.roomType === "MULTI_MATCH_SONG" || v.roomType === "FOLLOW_LISTEN") return null;
   const id = typeof v.roomId === "string" ? v.roomId : "";
   if (!isValidTogetherRoomId(id)) return null;
 

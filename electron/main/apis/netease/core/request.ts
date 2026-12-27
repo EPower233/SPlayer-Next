@@ -20,7 +20,7 @@ import * as encrypt from "./crypto";
 import { getAnonymousToken, getDeviceId } from "./device";
 import { ensureXeapiKey, getXeapiSession, updateXeapiSession } from "./xeapi";
 import { fetchWithProxy } from "@main/utils/proxy";
-import { NeteaseRequestError, type RequestResponse } from "./response";
+import { NeteaseRequestError, reviveFollowId, type RequestResponse } from "./response";
 import { requestWithWebClient } from "./webClient";
 
 /** 调用方传入的可选参数 */
@@ -358,7 +358,7 @@ export const createRequest = async (
       ) as NeteaseBody;
     } else {
       const text = await res.text();
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(text, uri.startsWith("/api/follow/listen/") ? reviveFollowId : undefined);
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new Error("平台响应不是有效对象");

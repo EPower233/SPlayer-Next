@@ -17,6 +17,21 @@ describe("neteaseTogetherApi", () => {
     rawMock.mockReset();
   });
 
+  it.each(["MULTI_MATCH_SONG", "FOLLOW_LISTEN"])(
+    "双人接口不能接回或结束 %s 房间",
+    async (roomType) => {
+      rawMock.mockResolvedValue({
+        status: 200,
+        body: { code: 200, data: { inRoom: true, roomInfo: { roomId: "room-1", roomType } } },
+      });
+      const status = await neteaseTogetherApi.getStatus();
+      expect(status.outcome).not.toBe("acknowledged");
+      expect(status.room).toBeUndefined();
+      expect((await neteaseTogetherApi.createRoom()).room).toBeUndefined();
+      expect((await neteaseTogetherApi.acceptInvitation("room-1", "123")).room).toBeUndefined();
+    },
+  );
+
   it.each([
     [101, "101"],
     ["chat_2", "chat_2"],

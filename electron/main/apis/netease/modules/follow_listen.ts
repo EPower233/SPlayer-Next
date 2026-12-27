@@ -57,13 +57,14 @@ export const follow_listen_join: NeteaseModule = (query, request) =>
     createFollowOption(query, false),
   );
 
-/** 退出跟听房间 */
+/** 跟听退房使用本次参与标识，与心跳字段名不同 */
 export const follow_listen_exit: NeteaseModule = (query, request) =>
   request(
     "/api/follow/listen/room/exit",
     {
       roomId: String(query.roomId ?? ""),
-      exitType: String(query.exitType ?? "NORMAL_END"),
+      ...(query.uniqueId ? { uniqueId: String(query.uniqueId) } : {}),
+      listenSongNums: Number(query.listenSongNums ?? 0),
     },
     createFollowOption(query, false),
   );
@@ -72,15 +73,18 @@ export const follow_listen_exit: NeteaseModule = (query, request) =>
 export const follow_listen_status: NeteaseModule = (query, request) =>
   request("/api/follow/listen/status/get", {}, createFollowOption(query));
 
-/** 跟听房间心跳 */
+/** 跟听心跳的歌曲和进度使用字符串，播放状态使用布尔值 */
 export const follow_listen_heartbeat: NeteaseModule = (query, request) =>
   request(
     "/api/follow/listen/room/heartbeat",
     {
       roomId: String(query.roomId ?? ""),
-      ...(query.songId ? { songId: String(query.songId) } : {}),
-      ...(query.progress !== undefined ? { progress: Number(query.progress) } : {}),
-      ...(query.playStatus ? { playStatus: String(query.playStatus) } : {}),
+      ...(query.bizUniqueId ? { bizUniqueId: String(query.bizUniqueId) } : {}),
+      checkJson: JSON.stringify({
+        ...(query.songId ? { songId: String(query.songId) } : {}),
+        ...(query.progress !== undefined ? { progress: String(query.progress) } : {}),
+        ...(typeof query.playing === "boolean" ? { playing: query.playing } : {}),
+      }),
     },
     createFollowOption(query),
   );

@@ -2857,6 +2857,7 @@
     "follow": {
       "createFailed": "NCM did not confirm follow room creation. Check your current room.",
       "badge": "Follow Listen",
+      "syncStopped": "Sync paused. Your follow room is still open. Leave and rejoin to resume.",
       "inRoom": "Follow Listen Active",
       "createAction": "Create Follow Room",
       "recommendCurrent": "Recommend Current Song"

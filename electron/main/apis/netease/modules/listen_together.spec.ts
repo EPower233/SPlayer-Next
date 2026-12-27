@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { API_DOMAIN, OS_MAP } from "../core/config";
+import { reviveFollowId } from "../core/response";
 import type { RequestFn } from "../core/types";
-import { follow_listen_create } from "./follow_listen";
+import { follow_listen_create, follow_listen_exit, follow_listen_heartbeat } from "./follow_listen";
+import { together_multi_msg_history } from "./listen_together_multi";
 import {
   TOGETHER_MODULE_NAMES,
   togetherModules,
@@ -25,7 +27,57 @@ import { buildTogetherShareLink, parseTogetherInvite } from "@shared/types/toget
 const makeRequestMock = () =>
   vi.fn<RequestFn>().mockResolvedValue({ status: 200, body: { code: 200 }, cookie: [] });
 
-describe("NCM 跟听建房请求", () => {
+describe("NCM 多人及跟听房间请求", () => {
+  it("聊天首屏发送 direction 和分页 JSON", async () => {
+    const request = makeRequestMock();
+    await together_multi_msg_history({ roomId: "test", limit: 30 }, request);
+    expect(request).toHaveBeenCalledWith(
+      "/api/listen/together/multi/match/msg/history",
+      {
+        roomId: "test",
+        direction: 0,
+        page: '{"size":30}',
+      },
+      expect.anything(),
+    );
+  });
+  it("保留原始长整型参与标识，仅转换跟听字段", () => {
+    const result = JSON.parse(
+      '{"code":200,"data":{"roomPrivilege":{"relatedUniqueId":9007199254740993}}}',
+      reviveFollowId,
+    );
+    expect(result.data.roomPrivilege.relatedUniqueId).toBe("9007199254740993");
+    expect(result.code).toBe(200);
+    expect(reviveFollowId("relatedUniqueId", "0001")).toBe("0001");
+    expect(reviveFollowId("relatedUniqueId", Number.MAX_SAFE_INTEGER + 1)).toBeUndefined();
+  });
+  it("心跳与退出使用同一参与标识，心跳 JSON 保留零进度和暂停状态", async () => {
+    const request = makeRequestMock();
+    await follow_listen_heartbeat(
+      { roomId: "room", bizUniqueId: "session", songId: "52", progress: 0, playing: false },
+      request,
+    );
+    expect(request).toHaveBeenCalledWith(
+      "/api/follow/listen/room/heartbeat",
+      {
+        roomId: "room",
+        bizUniqueId: "session",
+        checkJson: JSON.stringify({ songId: "52", progress: "0", playing: false }),
+      },
+      expect.anything(),
+    );
+    await follow_listen_exit({ roomId: "room", uniqueId: "session" }, request);
+    expect(request).toHaveBeenLastCalledWith(
+      "/api/follow/listen/room/exit",
+      {
+        roomId: "room",
+        uniqueId: "session",
+        listenSongNums: 0,
+      },
+      expect.objectContaining({ retry: false }),
+    );
+  });
+
   it("使用初始播放列表 JSON 和数字歌曲 ID，不自动重试创建请求", async () => {
     const request = makeRequestMock();
     await follow_listen_create({ songId: "22", songIds: ["11", "bad", "22"] }, request);
