@@ -25,6 +25,7 @@ import IconListMinus from "~icons/lucide/list-minus";
 import IconCloudOff from "~icons/lucide/cloud-off";
 import IconSearch from "~icons/lucide/search";
 import IconMessageCircle from "~icons/lucide/message-circle";
+import IconBookOpen from "~icons/lucide/book-open";
 import IconMoreHorizontal from "~icons/lucide/more-horizontal";
 import IconPuzzle from "~icons/lucide/puzzle";
 
@@ -174,6 +175,12 @@ export const useTrackMenu = (
         icon: markRaw(IconMessageCircle),
       },
       {
+        key: "songWiki",
+        label: t("songWiki.title"),
+        icon: markRaw(IconBookOpen),
+        show: source === "netease",
+      },
+      {
         key: "more",
         label: t("songList.context.more"),
         icon: markRaw(IconMoreHorizontal),
@@ -307,6 +314,9 @@ export const useTrackMenu = (
         break;
       case "comments":
         status.showComments(current);
+        break;
+      case "songWiki":
+        status.showSongWiki(current);
         break;
       case "copyTitle":
         await copy(current.title);

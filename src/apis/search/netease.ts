@@ -27,9 +27,20 @@ interface NeteasePlaylist {
   trackCount: number;
 }
 
+interface NeteaseLyricSong extends NeteaseSong {
+  lyrics?: string[];
+}
+
+/** 歌词搜索单条结果 */
+export interface LyricSearchItem {
+  track: Track;
+  /** 命中的歌词片段（已去除原始 HTML 高亮标签） */
+  matchedLyrics: string[];
+}
+
 interface CloudSearchBody {
   result?: {
-    songs?: NeteaseSong[];
+    songs?: NeteaseLyricSong[];
     albums?: NeteaseAlbum[];
     artists?: NeteaseArtist[];
     playlists?: NeteasePlaylist[];
@@ -41,7 +52,7 @@ interface CloudSearchBody {
 }
 
 /** cloudsearch type 编码 */
-const TYPE = { songs: 1, albums: 10, artists: 100, playlists: 1000 } as const;
+const TYPE = { songs: 1, albums: 10, artists: 100, playlists: 1000, lyrics: 1006 } as const;
 
 const call = (
   type: keyof typeof TYPE,
@@ -121,5 +132,40 @@ export const playlists = async (
   const body = await call("playlists", keyword, offset, limit);
   const items = (body?.result?.playlists ?? []).map(playlistToCover);
   const total = body?.result?.playlistCount ?? items.length;
+  return { items, total, hasMore: offset + items.length < total };
+};
+
+/** 清理接口返回的歌词片段中的 HTML 标签与多余空白 */
+export const cleanLyricSnippets = (rawLyrics?: string[]): string[] => {
+  if (!Array.isArray(rawLyrics)) return [];
+  const lines: string[] = [];
+  for (const chunk of rawLyrics) {
+    if (typeof chunk !== "string") continue;
+    const stripped = chunk.replace(/<\/?b>/gi, "").replace(/<[^>]+>/g, "");
+    for (const line of stripped.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed && !lines.includes(trimmed)) {
+        lines.push(trimmed);
+      }
+      if (lines.length >= 4) return lines;
+    }
+  }
+  return lines;
+};
+
+/** 歌词搜歌（NCM cloudsearch type=1006） */
+export const lyrics = async (
+  keyword: string,
+  offset: number,
+  limit: number,
+): Promise<SearchResult<LyricSearchItem>> => {
+  const body = await call("lyrics", keyword, offset, limit);
+  const rawSongs = body?.result?.songs ?? [];
+  const tracks = songsToTracks(rawSongs);
+  const items: LyricSearchItem[] = tracks.map((track, idx) => ({
+    track,
+    matchedLyrics: cleanLyricSnippets(rawSongs[idx]?.lyrics),
+  }));
+  const total = body?.result?.songCount ?? items.length;
   return { items, total, hasMore: offset + items.length < total };
 };

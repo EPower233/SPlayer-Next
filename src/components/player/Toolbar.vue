@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useStatusStore } from "@/stores/status";
+import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
 import { useTogetherStore } from "@/stores/together";
 import * as player from "@/core/player";
@@ -13,6 +14,7 @@ import IconLucideClock from "~icons/lucide/clock";
 import IconLucideRepeat2 from "~icons/lucide/repeat-2";
 import IconLucideRadio from "~icons/lucide/radio";
 import IconLucideAudioWaveform from "~icons/lucide/audio-waveform";
+import IconLucideBookOpen from "~icons/lucide/book-open";
 import IconLucideUsers from "~icons/lucide/users";
 
 const props = withDefaults(
@@ -25,6 +27,7 @@ const props = withDefaults(
 
 const { t } = useI18n();
 const status = useStatusStore();
+const media = useMediaStore();
 const settings = useSettingsStore();
 const together = useTogetherStore();
 const { isDesktopLyricOpen } = storeToRefs(settings);
@@ -70,6 +73,12 @@ const fmModeOpen = ref(false);
 
 const moreMenuItems = computed<DropdownMenuItem[]>(() => [
   { key: "audioInfo", label: t("quality.outputInfo"), icon: IconLucideAudioWaveform },
+  {
+    key: "songWiki",
+    label: t("songWiki.title"),
+    icon: IconLucideBookOpen,
+    show: media.track?.source === "netease",
+  },
   { key: "equalizer", label: t("equalizer.title"), icon: IconLucideSliders },
   {
     key: "vocalBalance",
@@ -94,6 +103,7 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => [
  */
 const onMoreMenuSelect = (key: string): void => {
   if (key === "audioInfo") status.audioInfoOpen = true;
+  else if (key === "songWiki" && media.track) status.showSongWiki(media.track);
   else if (key === "equalizer") equalizerOpen.value = true;
   else if (key === "vocalBalance") status.vocalBalanceOpen = true;
   else if (key === "speed") speedOpen.value = true;

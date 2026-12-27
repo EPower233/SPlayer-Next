@@ -4,7 +4,16 @@ defineOptions({ name: "SearchPage" });
 import type { PlaybackContext, Track } from "@shared/types/player";
 import { ALL_PLATFORMS, PLATFORM_SHORT_NAME, type Platform } from "@shared/types/platform";
 import type { CoverItem } from "@/types/artist";
-import { searchSongs, searchAlbums, searchArtists, searchPlaylists } from "@/apis/search";
+import {
+  searchSongs,
+  searchAlbums,
+  searchArtists,
+  searchPlaylists,
+  searchLyrics,
+  type LyricSearchItem,
+} from "@/apis/search";
+import * as player from "@/core/player";
+import { toast } from "@/composables/useToast";
 import { useStatusStore } from "@/stores/status";
 import { usePluginsStore } from "@/stores/plugins";
 import { navigateToAlbum, navigateToArtist, navigateToPlaylist } from "@/utils/navigate";
@@ -15,9 +24,9 @@ const router = useRouter();
 const status = useStatusStore();
 const plugins = usePluginsStore();
 
-type TabKey = "songs" | "albums" | "artists" | "playlists";
+type TabKey = "songs" | "albums" | "artists" | "playlists" | "lyrics";
 
-const TAB_KEYS: readonly TabKey[] = ["songs", "albums", "artists", "playlists"];
+const TAB_KEYS: readonly TabKey[] = ["songs", "albums", "artists", "playlists", "lyrics"];
 
 const PAGE_SIZE = 50;
 
@@ -32,6 +41,9 @@ const tabs = computed(() => [
   { key: "albums", label: t("search.tabs.albums") },
   { key: "artists", label: t("search.tabs.artists") },
   { key: "playlists", label: t("search.tabs.playlists") },
+  ...(status.searchPlatform === "netease" && !isPluginTab.value
+    ? [{ key: "lyrics", label: t("search.tabs.lyrics") }]
+    : []),
 ]);
 
 const platformTabs = computed(() => [
@@ -127,6 +139,7 @@ const states = {
   albums: shallowReactive(createState<CoverItem>()),
   artists: shallowReactive(createState<CoverItem>()),
   playlists: shallowReactive(createState<CoverItem>()),
+  lyrics: shallowReactive(createState<LyricSearchItem>()),
 };
 let searchGeneration = 0;
 
@@ -138,6 +151,7 @@ const fetchers = {
   albums: searchAlbums,
   artists: searchArtists,
   playlists: searchPlaylists,
+  lyrics: searchLyrics,
 } as const;
 
 /**
@@ -148,6 +162,11 @@ const fetchers = {
 const fetchTab = async (tab: TabKey, append: boolean): Promise<void> => {
   if (!keyword.value) return;
   const state = states[tab];
+  if (tab === "lyrics" && (isPluginTab.value || status.searchPlatform !== "netease")) {
+    state.loaded = true;
+    error.value = "";
+    return;
+  }
   if (isPluginTab.value && (!pluginSelection.value || tab !== "songs")) {
     state.loaded = true;
     error.value = "";
@@ -228,10 +247,14 @@ let lastAvailable = true;
 const syncFromRoute = (): void => {
   if (route.name !== "search") return;
   const q = typeof route.query.q === "string" ? route.query.q.trim() : "";
-  const tab =
+  const rawTab =
     typeof route.query.tab === "string" && (TAB_KEYS as readonly string[]).includes(route.query.tab)
       ? (route.query.tab as TabKey)
       : "songs";
+  const tab: TabKey =
+    rawTab === "lyrics" && (isPluginTab.value || status.searchPlatform !== "netease")
+      ? "songs"
+      : rawTab;
 
   if (activeTab.value !== tab) error.value = "";
   activeTab.value = tab;
@@ -332,6 +355,35 @@ const playbackContext = computed<PlaybackContext>(() => ({
   originType: "page",
   originName: keyword.value ? `${t("search.title")}: ${keyword.value}` : t("search.title"),
 }));
+
+/** 将歌词行按搜索关键词拆分为安全高亮片段（不依赖 v-html） */
+const splitHighlight = (line: string, query: string): Array<{ text: string; hit: boolean }> => {
+  const q = query.trim();
+  if (!q) return [{ text: line, hit: false }];
+  const lower = line.toLowerCase();
+  const target = q.toLowerCase();
+  const parts: Array<{ text: string; hit: boolean }> = [];
+  let cursor = 0;
+  let idx = lower.indexOf(target, cursor);
+  while (idx !== -1) {
+    if (idx > cursor) parts.push({ text: line.slice(cursor, idx), hit: false });
+    parts.push({ text: line.slice(idx, idx + q.length), hit: true });
+    cursor = idx + q.length;
+    idx = lower.indexOf(target, cursor);
+  }
+  if (cursor < line.length) parts.push({ text: line.slice(cursor), hit: false });
+  return parts;
+};
+
+const playLyricTrack = (track: Track): void => {
+  void player.playNow(track, playbackContext.value);
+};
+
+const queueLyricTrack = (track: Track): void => {
+  if (player.insertToQueue(track, undefined, playbackContext.value) >= 0) {
+    toast.success(t("songList.toast.addedToNext"));
+  }
+};
 </script>
 
 <template>
@@ -468,7 +520,7 @@ const playbackContext = computed<PlaybackContext>(() => ({
         @reach-bottom="onReachBottom('artists')"
       />
       <CoverList
-        v-else
+        v-else-if="activeTab === 'playlists'"
         :items="states.playlists.items"
         :padding-x="20"
         :padding-top="8"
@@ -480,6 +532,73 @@ const playbackContext = computed<PlaybackContext>(() => ({
         "
         @reach-bottom="onReachBottom('playlists')"
       />
+      <SVirtualList
+        v-else
+        :items="states.lyrics.items"
+        :item-height="112"
+        :padding-top="8"
+        :padding-bottom="20"
+        height="100%"
+        :get-item-key="(item: LyricSearchItem) => item.track.id"
+        @reach-bottom="onReachBottom('lyrics')"
+      >
+        <template #default="{ item }: { item: LyricSearchItem }">
+          <div class="px-5 py-1.5">
+            <div
+              class="group flex items-start gap-3 rounded-xl border border-solid border-on-surface/8 bg-on-surface/3 px-3.5 py-3 cursor-pointer transition-colors hover:bg-on-surface/6"
+              @click="playLyricTrack(item.track)"
+            >
+              <SImg :src="item.track.cover" class="size-12 shrink-0 rounded-lg" />
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="truncate text-sm font-semibold text-on-surface">
+                      {{ item.track.title }}
+                    </div>
+                    <div class="truncate text-xs text-on-surface-variant">
+                      {{ item.track.artists.map((a) => a.name).join(" / ") }}
+                      <template v-if="item.track.album?.name">
+                        · {{ item.track.album.name }}
+                      </template>
+                    </div>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-1 opacity-0 group-hover:opacity-100">
+                    <SButton
+                      variant="ghost"
+                      circle
+                      size="small"
+                      :title="t('songList.context.playNext')"
+                      @click.stop="queueLyricTrack(item.track)"
+                    >
+                      <template #icon><IconLucideListEnd /></template>
+                    </SButton>
+                    <SButton
+                      variant="ghost"
+                      circle
+                      size="small"
+                      :title="t('songWiki.title')"
+                      @click.stop="status.showSongWiki(item.track)"
+                    >
+                      <template #icon><IconLucideBookOpen /></template>
+                    </SButton>
+                  </div>
+                </div>
+                <div
+                  v-if="item.matchedLyrics.length"
+                  class="mt-2 space-y-0.5 text-xs leading-relaxed text-on-surface-variant"
+                >
+                  <div v-for="(line, idx) in item.matchedLyrics" :key="idx" class="truncate">
+                    <template v-for="(seg, sIdx) in splitHighlight(line, keyword)" :key="sIdx">
+                      <span v-if="seg.hit" class="font-semibold text-primary">{{ seg.text }}</span>
+                      <template v-else>{{ seg.text }}</template>
+                    </template>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
+      </SVirtualList>
     </div>
   </div>
 </template>

@@ -227,6 +227,8 @@ const playerBarInnerClass = computed(() => {
   <UpdateDialog />
   <!-- 评论弹窗 -->
   <MusicCommentsDialog />
+  <!-- 音乐百科与相似推荐弹窗 -->
+  <SongWikiDialog />
   <!-- 输出信息弹窗 -->
   <AudioInfoDialog />
   <!-- 人声分离弹窗 -->

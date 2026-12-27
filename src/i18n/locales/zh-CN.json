@@ -150,7 +150,26 @@
     "collapseReplies": "收起回复",
     "expandTranscript": "展开",
     "collapseTranscript": "收起",
-    "voiceFailed": "语音评论播放失败"
+    "voiceFailed": "语音评论播放失败",
+    "composerPlaceholder": "写下你的听歌感受...",
+    "replyPlaceholder": "回复 @{user}...",
+    "replyingTo": "正在回复 @{user}",
+    "replyAction": "回复",
+    "send": "发表",
+    "postSuccess": "评论已发表",
+    "replySuccess": "回复已发表",
+    "deleteSuccess": "评论已删除",
+    "actionFailed": "评论操作失败，请稍后重试",
+    "loginToInteract": "登录 NCM 账号后可点赞、发表和回复评论",
+    "deleteConfirmTitle": "删除评论",
+    "deleteConfirmContent": "确认删除这条评论吗？删除后无法恢复。"
+  },
+  "songWiki": {
+    "title": "音乐百科与相似推荐",
+    "wikiSection": "音乐百科",
+    "similarSongs": "相似单曲",
+    "similarPlaylists": "包含这首歌的歌单",
+    "empty": "暂无这首歌的音乐百科与相似推荐"
   },
   "vocalBalance": {
     "backing": "伴奏",
@@ -482,7 +501,8 @@
       "songs": "单曲",
       "albums": "专辑",
       "artists": "歌手",
-      "playlists": "歌单"
+      "playlists": "歌单",
+      "lyrics": "歌词"
     }
   },
   "streaming": {

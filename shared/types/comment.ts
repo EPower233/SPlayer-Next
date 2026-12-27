@@ -60,6 +60,8 @@ export interface MusicCommentItem {
   location?: string;
   /** 点赞数 */
   likedCount?: number;
+  /** 当前账号是否已点赞 */
+  liked?: boolean;
   /** 是否为作品主创或歌手评论 */
   isCreator?: boolean;
   /** 官方内容或身份标签（如主创说） */

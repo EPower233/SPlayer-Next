@@ -150,7 +150,26 @@
     "collapseReplies": "Hide replies",
     "expandTranscript": "Show more",
     "collapseTranscript": "Show less",
-    "voiceFailed": "Failed to play voice comment"
+    "voiceFailed": "Failed to play voice comment",
+    "composerPlaceholder": "Write a comment...",
+    "replyPlaceholder": "Reply to @{user}...",
+    "replyingTo": "Replying to @{user}",
+    "replyAction": "Reply",
+    "send": "Post",
+    "postSuccess": "Comment posted",
+    "replySuccess": "Reply posted",
+    "deleteSuccess": "Comment deleted",
+    "actionFailed": "Comment action failed, please try again",
+    "loginToInteract": "Sign in to your NCM account to like, post, and reply to comments",
+    "deleteConfirmTitle": "Delete Comment",
+    "deleteConfirmContent": "Are you sure you want to delete this comment? This cannot be undone."
+  },
+  "songWiki": {
+    "title": "Song Wiki & Similar",
+    "wikiSection": "Music Wiki",
+    "similarSongs": "Similar Songs",
+    "similarPlaylists": "Playlists Featuring This Song",
+    "empty": "No wiki or similar recommendations available for this track"
   },
   "vocalBalance": {
     "backing": "Instrumental",
@@ -482,7 +501,8 @@
       "songs": "Songs",
       "albums": "Albums",
       "artists": "Artists",
-      "playlists": "Playlists"
+      "playlists": "Playlists",
+      "lyrics": "Lyrics"
     }
   },
   "streaming": {

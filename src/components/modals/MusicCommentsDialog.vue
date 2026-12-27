@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import type { CommentSort, CommentSource, MusicCommentItem } from "@shared/types/comment";
 import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
+import {
+  deleteNeteaseComment,
+  resolveSongThreadId,
+  submitNeteaseComment,
+  toggleNeteaseCommentLike,
+} from "@/apis/comment/netease";
 import { useStatusStore } from "@/stores/status";
+import { useUserStore } from "@/stores/user";
 import { toast } from "@/composables/useToast";
 import { formatDate, formatTime } from "@/utils/time";
 import {
@@ -28,6 +35,7 @@ const REPLY_LIMIT = 5;
 
 const { t } = useI18n();
 const status = useStatusStore();
+const user = useUserStore();
 
 const sources = shallowRef<CommentSource[]>([]);
 const sourceId = ref("");
@@ -46,6 +54,167 @@ const floorReplies = reactive<Record<string, FloorReplyState>>({});
 const [DefineVoice, CommentVoice] = createReusableTemplate<{ item: MusicCommentItem }>();
 const expandedTranscripts = reactive(new Set<string>());
 const draggingVoice = ref<{ id: string; timeMs: number } | null>(null);
+
+/** 当前是否支持 NCM 评论互动（点赞 / 发表 / 回复 / 删除） */
+const isNeteaseSource = computed(() => selectedSource.value?.platform === "netease");
+const canInteract = computed(
+  () => isNeteaseSource.value && user.isLoggedIn && status.commentsTrack?.source === "netease",
+);
+const currentUserId = computed(() =>
+  user.profile?.userId != null ? String(user.profile.userId) : "",
+);
+
+/** 评论发表与回复状态 */
+const composerText = ref("");
+const composerInputRef = ref<HTMLInputElement | null>(null);
+const isComposing = ref(false);
+const submitting = ref(false);
+const replyTarget = ref<{
+  commentId: string;
+  parentId: string;
+  userName: string;
+  threadId?: string;
+} | null>(null);
+const likingIds = reactive(new Set<string>());
+const deleteTarget = ref<{ commentId: string; parentId?: string; threadId?: string } | null>(null);
+const deleting = ref(false);
+
+const activeThreadId = (itemThreadId?: string): string => {
+  const firstThread = items.value.find((entry) => entry.threadId)?.threadId;
+  return resolveSongThreadId(status.commentsTrack?.id ?? "", itemThreadId ?? firstThread);
+};
+
+const isOwnComment = (item: MusicCommentItem): boolean =>
+  Boolean(canInteract.value && currentUserId.value && item.userId === currentUserId.value);
+
+/** 切换评论点赞（乐观更新，失败自动回滚） */
+const handleToggleLike = async (item: MusicCommentItem, parentId?: string): Promise<void> => {
+  if (!canInteract.value || likingIds.has(item.id)) return;
+  const nextLike = !item.liked;
+  const prevLiked = Boolean(item.liked);
+  const prevCount = item.likedCount ?? 0;
+  const nextCount = Math.max(0, prevCount + (nextLike ? 1 : -1));
+
+  const patchItem = (liked: boolean, likedCount: number): void => {
+    if (parentId && floorReplies[parentId]) {
+      floorReplies[parentId].list = floorReplies[parentId].list.map((entry) =>
+        entry.id === item.id ? { ...entry, liked, likedCount } : entry,
+      );
+      return;
+    }
+    items.value = items.value.map((entry) =>
+      entry.id === item.id ? { ...entry, liked, likedCount } : entry,
+    );
+  };
+
+  likingIds.add(item.id);
+  patchItem(nextLike, nextCount);
+  try {
+    await toggleNeteaseCommentLike({
+      threadId: activeThreadId(item.threadId),
+      commentId: item.id,
+      like: nextLike,
+    });
+  } catch (err) {
+    patchItem(prevLiked, prevCount);
+    toast.error(err instanceof Error ? err.message : t("comments.actionFailed"));
+  } finally {
+    likingIds.delete(item.id);
+  }
+};
+
+/** 选中某条评论进行回复 */
+const startReply = (item: MusicCommentItem, parentId = item.id): void => {
+  if (!canInteract.value) return;
+  replyTarget.value = {
+    commentId: item.id,
+    parentId,
+    userName: item.userName,
+    threadId: item.threadId,
+  };
+  void nextTick(() => composerInputRef.value?.focus());
+};
+
+/** 提交发表或回复评论 */
+const handleSubmitComment = async (): Promise<void> => {
+  if (!canInteract.value || submitting.value) return;
+  const content = composerText.value.trim();
+  if (!content) return;
+  const target = replyTarget.value;
+  submitting.value = true;
+  try {
+    const created = await submitNeteaseComment({
+      threadId: activeThreadId(target?.threadId),
+      content,
+      replyCommentId: target?.commentId,
+    });
+    composerText.value = "";
+    replyTarget.value = null;
+    toast.success(t(target ? "comments.replySuccess" : "comments.postSuccess"));
+    if (target) {
+      items.value = items.value.map((entry) =>
+        entry.id === target.parentId
+          ? {
+              ...entry,
+              replyTotal: (entry.replyTotal ?? 0) + 1,
+              hasMoreReply: true,
+            }
+          : entry,
+      );
+      if (created && floorReplies[target.parentId]) {
+        floorReplies[target.parentId].list = [created, ...floorReplies[target.parentId].list];
+        floorReplies[target.parentId].expanded = true;
+      }
+    } else if (created) {
+      items.value = [created, ...items.value];
+      virtualListRef.value?.scrollTo(0);
+    } else {
+      void refresh();
+    }
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : t("comments.actionFailed"));
+  } finally {
+    submitting.value = false;
+  }
+};
+
+/** 确认删除自己的评论 */
+const confirmDeleteComment = async (): Promise<void> => {
+  const target = deleteTarget.value;
+  if (!target || deleting.value) return;
+  deleting.value = true;
+  try {
+    await deleteNeteaseComment({
+      threadId: activeThreadId(target.threadId),
+      commentId: target.commentId,
+    });
+    if (target.parentId && floorReplies[target.parentId]) {
+      floorReplies[target.parentId].list = floorReplies[target.parentId].list.filter(
+        (entry) => entry.id !== target.commentId,
+      );
+      items.value = items.value.map((entry) =>
+        entry.id === target.parentId
+          ? { ...entry, replyTotal: Math.max(0, (entry.replyTotal ?? 1) - 1) }
+          : entry,
+      );
+    } else {
+      items.value = items.value.filter((entry) => entry.id !== target.commentId);
+      delete floorReplies[target.commentId];
+    }
+    deleteTarget.value = null;
+    toast.success(t("comments.deleteSuccess"));
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : t("comments.actionFailed"));
+  } finally {
+    deleting.value = false;
+  }
+};
+
+const handleComposerKeydown = (e: KeyboardEvent): void => {
+  if (e.key !== "Enter" || e.shiftKey || isComposing.value || e.isComposing) return;
+  e.preventDefault();
+  void handleSubmitComment();
+};
 
 let requestToken = 0;
 let suppressSourceRefresh = false;
@@ -74,6 +243,8 @@ const resetList = (): void => {
   stopVoice();
   draggingVoice.value = null;
   expandedTranscripts.clear();
+  replyTarget.value = null;
+  deleteTarget.value = null;
   for (const key of Object.keys(floorReplies)) delete floorReplies[key];
   requestToken += 1;
   items.value = [];
@@ -528,12 +699,47 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
 
-                  <div
-                    v-if="item.likedCount != null"
-                    class="flex shrink-0 items-center gap-1 pt-0.5 text-xs tabular-nums text-on-surface-variant"
-                  >
-                    <IconLucideThumbsUp class="size-3.5" />
-                    <span>{{ item.likedCount }}</span>
+                  <div class="flex shrink-0 items-center gap-2 pt-0.5 text-xs tabular-nums">
+                    <button
+                      v-if="canInteract"
+                      type="button"
+                      class="flex cursor-pointer items-center gap-1 border-none bg-transparent p-0 text-xs transition-colors"
+                      :class="
+                        item.liked
+                          ? 'text-primary font-medium'
+                          : 'text-on-surface-variant hover:text-primary'
+                      "
+                      :disabled="likingIds.has(item.id)"
+                      @click="handleToggleLike(item)"
+                    >
+                      <IconLucideThumbsUp class="size-3.5" />
+                      <span v-if="item.likedCount != null">{{ item.likedCount }}</span>
+                    </button>
+                    <div
+                      v-else-if="item.likedCount != null"
+                      class="flex items-center gap-1 text-on-surface-variant"
+                    >
+                      <IconLucideThumbsUp class="size-3.5" />
+                      <span>{{ item.likedCount }}</span>
+                    </div>
+                    <button
+                      v-if="canInteract"
+                      type="button"
+                      class="cursor-pointer border-none bg-transparent p-0 text-xs text-on-surface-variant hover:text-primary"
+                      :title="t('comments.replyAction')"
+                      @click="startReply(item)"
+                    >
+                      <IconLucideMessageSquareReply class="size-3.5" />
+                    </button>
+                    <button
+                      v-if="isOwnComment(item)"
+                      type="button"
+                      class="cursor-pointer border-none bg-transparent p-0 text-xs text-on-surface-variant hover:text-red-500"
+                      :title="t('common.delete')"
+                      @click="deleteTarget = { commentId: item.id, threadId: item.threadId }"
+                    >
+                      <IconLucideTrash2 class="size-3.5" />
+                    </button>
                   </div>
                 </div>
 
@@ -623,13 +829,54 @@ onBeforeUnmount(() => {
                             <span v-if="reply.time" class="shrink-0 text-on-surface-variant">
                               {{ formatDate(reply.time) }}
                             </span>
-                            <span
-                              v-if="reply.likedCount"
-                              class="ml-auto flex shrink-0 items-center gap-1 tabular-nums text-on-surface-variant"
-                            >
-                              <IconLucideThumbsUp class="size-3" />
-                              {{ reply.likedCount }}
-                            </span>
+                            <div class="ml-auto flex shrink-0 items-center gap-2 tabular-nums">
+                              <button
+                                v-if="canInteract"
+                                type="button"
+                                class="flex cursor-pointer items-center gap-1 border-none bg-transparent p-0 text-xs transition-colors"
+                                :class="
+                                  reply.liked
+                                    ? 'text-primary font-medium'
+                                    : 'text-on-surface-variant hover:text-primary'
+                                "
+                                :disabled="likingIds.has(reply.id)"
+                                @click="handleToggleLike(reply, item.id)"
+                              >
+                                <IconLucideThumbsUp class="size-3" />
+                                <span v-if="reply.likedCount">{{ reply.likedCount }}</span>
+                              </button>
+                              <span
+                                v-else-if="reply.likedCount"
+                                class="flex items-center gap-1 text-on-surface-variant"
+                              >
+                                <IconLucideThumbsUp class="size-3" />
+                                {{ reply.likedCount }}
+                              </span>
+                              <button
+                                v-if="canInteract"
+                                type="button"
+                                class="cursor-pointer border-none bg-transparent p-0 text-xs text-on-surface-variant hover:text-primary"
+                                :title="t('comments.replyAction')"
+                                @click="startReply(reply, item.id)"
+                              >
+                                <IconLucideMessageSquareReply class="size-3" />
+                              </button>
+                              <button
+                                v-if="isOwnComment(reply)"
+                                type="button"
+                                class="cursor-pointer border-none bg-transparent p-0 text-xs text-on-surface-variant hover:text-red-500"
+                                :title="t('common.delete')"
+                                @click="
+                                  deleteTarget = {
+                                    commentId: reply.id,
+                                    parentId: item.id,
+                                    threadId: reply.threadId ?? item.threadId,
+                                  }
+                                "
+                              >
+                                <IconLucideTrash2 class="size-3" />
+                              </button>
+                            </div>
                           </div>
                           <p
                             v-if="reply.text"
@@ -715,7 +962,80 @@ onBeforeUnmount(() => {
           </template>
         </SVirtualList>
       </div>
+      <!-- NCM 评论发表 / 回复栏 -->
+      <div
+        v-if="isNeteaseSource && status.commentsTrack?.source === 'netease'"
+        class="shrink-0 border-t border-t-solid border-t-on-surface/8 px-5 py-3"
+      >
+        <template v-if="canInteract">
+          <div
+            v-if="replyTarget"
+            class="mb-2 flex items-center justify-between rounded-lg bg-primary/8 px-3 py-1.5 text-xs text-primary"
+          >
+            <span class="truncate">
+              {{ t("comments.replyingTo", { user: replyTarget.userName }) }}
+            </span>
+            <button
+              type="button"
+              class="ml-2 cursor-pointer border-none bg-transparent p-0 text-primary/70 hover:text-primary"
+              @click="replyTarget = null"
+            >
+              <IconLucideX class="size-3.5" />
+            </button>
+          </div>
+          <div class="flex items-center gap-2">
+            <input
+              ref="composerInputRef"
+              v-model="composerText"
+              type="text"
+              maxlength="300"
+              class="min-w-0 flex-1 rounded-full border border-solid border-on-surface/15 bg-surface-container-low/60 px-3.5 py-2 text-sm text-on-surface outline-none transition-colors focus:border-primary"
+              :placeholder="
+                replyTarget
+                  ? t('comments.replyPlaceholder', { user: replyTarget.userName })
+                  : t('comments.composerPlaceholder')
+              "
+              :disabled="submitting"
+              @compositionstart="isComposing = true"
+              @compositionend="isComposing = false"
+              @keydown="handleComposerKeydown"
+            />
+            <SButton
+              type="primary"
+              round
+              size="small"
+              :loading="submitting"
+              :disabled="!composerText.trim()"
+              @click="handleSubmitComment"
+            >
+              {{ t(replyTarget ? "comments.replyAction" : "comments.send") }}
+            </SButton>
+          </div>
+        </template>
+        <div v-else class="text-center text-xs text-on-surface-variant/60">
+          {{ t("comments.loginToInteract") }}
+        </div>
+      </div>
     </div>
+
+    <SDialog
+      :open="Boolean(deleteTarget)"
+      :title="t('comments.deleteConfirmTitle')"
+      width="380px"
+      @update:open="
+        (open) => {
+          if (!open) deleteTarget = null;
+        }
+      "
+    >
+      <p class="m-0 text-sm text-on-surface-variant">{{ t("comments.deleteConfirmContent") }}</p>
+      <template #footer="{ close }">
+        <SButton variant="secondary" @click="close">{{ t("common.cancel") }}</SButton>
+        <SButton type="error" :loading="deleting" @click="confirmDeleteComment">
+          {{ t("common.delete") }}
+        </SButton>
+      </template>
+    </SDialog>
   </SDialog>
 </template>
 

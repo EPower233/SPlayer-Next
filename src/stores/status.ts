@@ -44,6 +44,10 @@ export const useStatusStore = defineStore(
     const commentsOpen = ref(false);
     /** 评论弹窗当前歌曲 */
     const commentsTrack = shallowRef<Track | null>(null);
+    /** 音乐百科与相似推荐弹窗状态 */
+    const songWikiOpen = ref(false);
+    /** 音乐百科弹窗当前歌曲 */
+    const songWikiTrack = shallowRef<Track | null>(null);
     /** 音频输出信息弹窗状态 */
     const audioInfoOpen = ref(false);
     /** 人声分离调节弹窗状态 */
@@ -144,6 +148,12 @@ export const useStatusStore = defineStore(
       commentsOpen.value = true;
     };
 
+    /** 打开指定歌曲音乐百科与相似推荐 */
+    const showSongWiki = (track: Track): void => {
+      songWikiTrack.value = track;
+      songWikiOpen.value = true;
+    };
+
     return {
       state,
       position,
@@ -163,6 +173,8 @@ export const useStatusStore = defineStore(
       searchOpen,
       commentsOpen,
       commentsTrack,
+      songWikiOpen,
+      songWikiTrack,
       audioInfoOpen,
       vocalBalanceOpen,
       showLyric,
@@ -191,6 +203,7 @@ export const useStatusStore = defineStore(
       currentIndex,
       currentPlaybackContext,
       showComments,
+      showSongWiki,
     };
   },
   {

@@ -7,8 +7,11 @@ import type { Track } from "@shared/types/player";
 import type { CoverItem } from "@/types/artist";
 import type { Platform } from "@shared/types/platform";
 import * as netease from "./netease";
+import type { LyricSearchItem } from "./netease";
 import * as qqmusic from "./qqmusic";
 import * as kugou from "./kugou";
+
+export type { LyricSearchItem };
 
 /** 搜索结果通用 */
 export interface SearchResult<T> {
@@ -71,4 +74,15 @@ export const searchPlaylists = (
   if (platform === "qqmusic") return qqmusic.playlists(keyword, offset, limit);
   if (platform === "kugou") return kugou.playlists(keyword, offset, limit);
   return unsupported(platform, "playlists");
+};
+
+/** 歌词搜歌（当前支持 NCM） */
+export const searchLyrics = (
+  platform: Platform,
+  keyword: string,
+  offset: number,
+  limit: number,
+): Promise<SearchResult<LyricSearchItem>> => {
+  if (platform === "netease") return netease.lyrics(keyword, offset, limit);
+  return unsupported(platform, "lyrics");
 };

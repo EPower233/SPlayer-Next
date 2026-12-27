@@ -221,6 +221,7 @@ export const normalizeNeteaseComment = (raw: NeteaseComment): MusicCommentItem |
   const location = optionalString(raw.ipLocation?.location);
   if (location) item.location = location;
   if (typeof raw.likedCount === "number") item.likedCount = raw.likedCount;
+  if (typeof raw.liked === "boolean") item.liked = raw.liked;
 
   const extDatas = raw.tag?.extDatas ?? [];
   const badges = extDatas

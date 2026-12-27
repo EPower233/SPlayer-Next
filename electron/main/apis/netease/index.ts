@@ -92,6 +92,8 @@ const NON_CACHEABLE: ReadonlySet<string> = new Set([
   "fm_skip",
   "recommend_songs",
   "recommend_songs_history",
+  "comment_like",
+  "comment_action",
   ...TOGETHER_MODULE_NAMES,
   ...PRIVATE_MESSAGE_MODULE_NAMES,
 ]);

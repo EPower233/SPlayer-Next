@@ -50,11 +50,15 @@ import cloud_lyric_get from "./cloud_lyric_get";
 
 import comment_music from "./comment_music";
 import comment_floor from "./comment_floor";
+import comment_like from "./comment_like";
+import comment_action from "./comment_action";
 
 import song_detail from "./song_detail";
 import song_url from "./song_url";
 import song_download_url from "./song_download_url";
 import song_simi_get from "./song_simi_get";
+import song_simi_songs from "./song_simi_songs";
+import song_simi_playlist from "./song_simi_playlist";
 import song_wiki_info from "./song_wiki_info";
 import song_dynamic_cover from "./song_dynamic_cover";
 import smart_sound_get from "./smart_sound_get";
@@ -148,12 +152,16 @@ export const modules: Record<string, NeteaseModule> = {
 
   comment_music,
   comment_floor,
+  comment_like,
+  comment_action,
 
   song_detail,
   song_url,
   song_url_v1: song_url,
   song_download_url,
   song_simi_get,
+  song_simi_songs,
+  song_simi_playlist,
   song_wiki_info,
   song_dynamic_cover,
   smart_sound_get,
