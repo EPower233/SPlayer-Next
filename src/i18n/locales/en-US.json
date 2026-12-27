@@ -281,6 +281,7 @@
   },
   "nav": {
     "home": "Home",
+    "discover": "Discover",
     "library": "Library",
     "liked": "Liked Songs",
     "history": "Play History",
@@ -839,6 +840,16 @@
       "canceled": "Canceled",
       "interrupted": "Interrupted"
     }
+  },
+  "discover": {
+    "title": "Discover",
+    "tabs": {
+      "charts": "Charts",
+      "highquality": "High-Quality Playlists"
+    },
+    "officialCharts": "Official Charts",
+    "globalCharts": "Global & Genre Charts",
+    "allCategories": "All"
   },
   "daily": {
     "title": "Daily Recommend",

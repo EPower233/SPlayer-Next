@@ -281,6 +281,7 @@
   },
   "nav": {
     "home": "首页",
+    "discover": "发现",
     "library": "音乐库",
     "liked": "我喜欢的音乐",
     "history": "播放历史",
@@ -839,6 +840,16 @@
       "canceled": "已取消",
       "interrupted": "已中断"
     }
+  },
+  "discover": {
+    "title": "发现音乐",
+    "tabs": {
+      "charts": "官方排行榜",
+      "highquality": "精品歌单"
+    },
+    "officialCharts": "官方榜",
+    "globalCharts": "全球与特色榜",
+    "allCategories": "全部"
   },
   "daily": {
     "title": "每日推荐",

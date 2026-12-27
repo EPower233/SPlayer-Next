@@ -1,6 +1,7 @@
 import type { Component } from "vue";
 import type { SystemConfig } from "@shared/types/settings";
 import IconLucideHome from "~icons/lucide/home";
+import IconLucideCompass from "~icons/lucide/compass";
 import IconLucideMusic from "~icons/lucide/music";
 import IconLucideUser from "~icons/lucide/user";
 import IconLucideDisc3 from "~icons/lucide/disc-3";
@@ -28,6 +29,7 @@ export interface SidebarNavEntry {
 
 const SIDEBAR_NAV_ENTRIES: SidebarNavEntry[] = [
   { key: "/", labelKey: "nav.home", icon: IconLucideHome, pinned: true },
+  { key: "/discover", labelKey: "nav.discover", icon: IconLucideCompass },
   { key: "/library", labelKey: "nav.library", icon: IconLucideMusic },
   { key: "/artists/local", labelKey: "artist.label", icon: IconLucideUser },
   { key: "/albums/local", labelKey: "album.label", icon: IconLucideDisc3 },

@@ -23,6 +23,11 @@ const router = createRouter({
           component: () => import("@/pages/Home.vue"),
         },
         {
+          path: "discover",
+          name: "discover",
+          component: () => import("@/pages/Discover.vue"),
+        },
+        {
           path: "library",
           name: "library",
           component: () => import("@/pages/Library.vue"),
