@@ -1,25 +1,26 @@
 import { app } from "electron";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
+import { PORTABLE_DATA_DIR } from "@shared/constants/product";
 import type { AutoMixComponentId } from "@shared/types/automix";
 
 /**
  * 解析并初始化便携模式
  *
- * 仅在打包后的 Windows 环境生效：exe 同级存在 `.portable` 标记文件或 `UserData` 目录时，
- * 将 `userData` 重定向到 exe 同级 `UserData` 目录并设置 `SPLAYER_PORTABLE` 标记，
- * 使配置、数据库、缓存、日志与 Chromium 数据全部随目录迁移，同时避免安装版在只读目录误建文件夹
+ * 仅在 Windows 打包版识别 .portable 和本版本的便携目录。
+ * 原版的 UserData 不参与探测，避免两套配置、登录态和曲库混用
  * @returns 是否处于便携模式
  */
 const resolvePortableMode = (): boolean => {
   if (!app.isPackaged || process.platform !== "win32") return false;
   const exeDir = path.dirname(app.getPath("exe"));
   const sentinelPath = path.join(exeDir, ".portable");
-  const portableUserData = path.join(exeDir, "UserData");
+  const portableUserData = path.join(exeDir, PORTABLE_DATA_DIR);
   if (!existsSync(sentinelPath) && !existsSync(portableUserData)) return false;
   if (!existsSync(portableUserData)) mkdirSync(portableUserData, { recursive: true });
   app.setPath("userData", portableUserData);
-  process.env.SPLAYER_PORTABLE = "1";
+  app.setPath("sessionData", portableUserData);
+  process.env.SPLAYER_NCM_PORTABLE = "1";
   return true;
 };
 

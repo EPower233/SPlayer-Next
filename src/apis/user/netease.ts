@@ -27,16 +27,17 @@ const fetchAllPages = async <Item>(
 };
 
 export interface NeteaseUserPlaylist extends Playlist {
+  id: string;
   /** 服务端的收藏状态，旧缓存可能缺少 */
   subscribed?: boolean;
 }
 
 /**
  * 按服务端的分页标志读取完整歌单，避免计数滞后或单页上限截断列表
- * @param uid - 当前账号 ID
+ * @param uid - 歌单所属账号 ID
  * @returns 自建与收藏歌单
  */
-export const fetchUserPlaylists = async (uid: number): Promise<NeteaseUserPlaylist[]> => {
+export const fetchUserPlaylists = async (uid: number | string): Promise<NeteaseUserPlaylist[]> => {
   const playlists = new Map<string, NeteaseUserPlaylist>();
   let offset = 0;
   while (true) {
@@ -45,14 +46,15 @@ export const fetchUserPlaylists = async (uid: number): Promise<NeteaseUserPlayli
     const previousSize = playlists.size;
     for (const raw of body.playlist) {
       if (raw?.id == null) throw new Error("NCM返回的用户歌单缺少 ID");
-      const ownerId = raw.creator?.userId ?? raw.userId;
+      const playlist = toPlaylist(raw);
       playlists.set(String(raw.id), {
-        ...toPlaylist(raw),
+        ...playlist,
+        id: String(raw.id),
         subscribed:
-          typeof raw.subscribed === "boolean"
-            ? raw.subscribed
-            : ownerId != null
-              ? String(ownerId) !== String(uid)
+          playlist.ownerId != null
+            ? playlist.ownerId !== String(uid)
+            : typeof raw.subscribed === "boolean"
+              ? raw.subscribed
               : undefined,
       });
     }
@@ -69,7 +71,7 @@ export const fetchSubcount = async (): Promise<UserSubcount> => {
 };
 
 /** 用户喜欢歌曲 id 列表 */
-export const fetchLikelist = async (uid: number): Promise<string[]> => {
+export const fetchLikelist = async (uid: number | string): Promise<string[]> => {
   const body = ensureOk(await neteaseApi.likelist({ uid }));
   if (!Array.isArray(body.ids)) throw new Error("平台红心列表响应缺少 ids");
   return (body.ids as number[]).map(String);

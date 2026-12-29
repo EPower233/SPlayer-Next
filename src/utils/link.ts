@@ -4,6 +4,25 @@
 
 import type { TrackSource } from "@shared/types/player";
 
+/** 仅接受有效用户编号，避免缺失参数时接口退回当前账号 */
+export const validUserId = (value: unknown): boolean =>
+  (typeof value === "string" || (typeof value === "number" && Number.isSafeInteger(value))) &&
+  /^[1-9]\d{0,19}$/.test(String(value));
+
+/** 识别 NCM 用户主页链接和明确标注的 UID，纯数字仍允许作为普通关键词 */
+export const parseUserLink = (input: string): string | null => {
+  const text = input.trim();
+  const explicit = /^uid\s*[:：=]?\s*(\d+)$/i.exec(text);
+  if (explicit) return validUserId(explicit[1]) ? explicit[1] : null;
+  const profile =
+    /(?:^|[\s(（])(?:https?:\/\/)?(?:y\.)?music\.163\.com\/(?:#\/|m\/)?user\/home\/?\?([^\s#)）]+)/i.exec(
+      text,
+    );
+  if (!profile) return null;
+  const uid = new URLSearchParams(profile[1]).get("id");
+  return validUserId(uid) ? uid : null;
+};
+
 export type LinkType = "song" | "album" | "artist" | "playlist";
 
 export interface ParsedLink {

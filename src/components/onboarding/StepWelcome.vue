@@ -1,18 +1,18 @@
 <script setup lang="ts">
-import IconMusic from "~icons/lucide/music";
+import IconUsers from "~icons/lucide/users";
 import IconFolder from "~icons/lucide/folder";
-import IconServer from "~icons/lucide/server";
-import IconSparkles from "~icons/lucide/sparkles";
+import IconHeart from "~icons/lucide/heart";
+import IconDevices from "~icons/lucide/monitor-smartphone";
 import IconArrowRight from "~icons/lucide/arrow-right";
 
 const { t } = useI18n();
 const emit = defineEmits<{ (e: "next"): void }>();
 
 const FEATURES = [
+  { icon: IconUsers, key: "community" },
+  { icon: IconHeart, key: "together" },
+  { icon: IconDevices, key: "relay" },
   { icon: IconFolder, key: "local" },
-  { icon: IconMusic, key: "quality" },
-  { icon: IconServer, key: "streaming" },
-  { icon: IconSparkles, key: "lyrics" },
 ];
 </script>
 

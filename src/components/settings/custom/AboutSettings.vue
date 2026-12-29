@@ -141,12 +141,15 @@ onMounted(async () => {
         :style="itemStyle(1)"
       >
         <SLogo :size="34" />
-        <div class="flex items-center gap-2 mr-auto">
-          <span class="text-lg font-logo text-on-surface">{{ REPO_NAME }}</span>
-          <STag type="primary" size="small" round>v{{ APP_VERSION }}</STag>
-          <STag v-if="IS_APPX" type="primary" size="small" round>
-            {{ t("settings.storeVersion") }}
-          </STag>
+        <div class="flex flex-col gap-1 mr-auto">
+          <div class="flex items-center gap-2">
+            <span class="text-lg font-logo text-on-surface">{{ REPO_NAME }}</span>
+            <STag type="primary" size="small" round>v{{ APP_VERSION }}</STag>
+            <STag v-if="IS_APPX" type="primary" size="small" round>
+              {{ t("settings.storeVersion") }}
+            </STag>
+          </div>
+          <span class="text-xs text-on-surface-variant">{{ t("settings.about.edition") }}</span>
         </div>
         <div class="flex items-center gap-2">
           <SButton

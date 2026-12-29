@@ -3,6 +3,7 @@ import { createWriteStream } from "node:fs";
 import { rename, rm } from "node:fs/promises";
 import { open, type Entry, type ZipFile as YauzlZipFile } from "yauzl";
 import { ZipFile as YazlZipFile } from "yazl";
+import { PORTABLE_DATA_DIR } from "../shared/constants/product";
 
 /**
  * 以 Promise 方式打开源 zip 文件
@@ -38,7 +39,7 @@ const openEntryStream = (zip: YauzlZipFile, entry: Entry): Promise<NodeJS.Readab
   });
 
 /**
- * 向 Windows 便携版 zip 包根目录注入 `.portable` 标记与空 `UserData/` 目录
+ * 向 Windows 便携版 zip 包根目录注入 .portable 标记与 NCM 独立数据目录
  * @param zipPath - 目标 zip 包路径
  */
 const injectPortableMarkers = async (zipPath: string): Promise<void> => {
@@ -55,7 +56,7 @@ const injectPortableMarkers = async (zipPath: string): Promise<void> => {
       srcZip.on("end", resolve);
       srcZip.on("entry", (entry: Entry) => {
         if (entry.fileName === ".portable") hasSentinel = true;
-        if (entry.fileName === "UserData/" || entry.fileName === "UserData") hasUserDataDir = true;
+        if (entry.fileName.replace(/\/$/, "") === PORTABLE_DATA_DIR) hasUserDataDir = true;
 
         const mtime = entry.getLastModDate();
         const mode = entry.externalFileAttributes >>> 16 || undefined;
@@ -87,7 +88,7 @@ const injectPortableMarkers = async (zipPath: string): Promise<void> => {
     dstZip.addBuffer(Buffer.alloc(0), ".portable");
   }
   if (!hasUserDataDir) {
-    dstZip.addEmptyDirectory("UserData");
+    dstZip.addEmptyDirectory(PORTABLE_DATA_DIR);
   }
 
   await new Promise<void>((resolve, reject) => {

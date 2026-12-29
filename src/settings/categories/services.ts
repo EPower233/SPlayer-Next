@@ -1,3 +1,4 @@
+import { defaultSystemConfig } from "@shared/defaults/settings";
 import type { SettingCategory } from "@/types/settings-schema";
 import { useSettingsStore } from "@/stores/settings";
 import { toast } from "@/composables/useToast";
@@ -184,7 +185,7 @@ const servicesCategory: SettingCategory = {
               binding: { store: "settings", path: "system.externalApi.port" },
               min: 1024,
               max: 65535,
-              defaultValue: 14558,
+              defaultValue: defaultSystemConfig.externalApi.port,
             },
           ],
         },

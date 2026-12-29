@@ -61,6 +61,7 @@ const scrollRef = ref<HTMLElement | null>(null);
 const contentRef = ref<HTMLElement | null>(null);
 
 const scrollTop = ref(0);
+let savedScrollTop = 0;
 
 // 测量滚动容器高度
 const { height: scrollViewportHeight } = useElementSize(scrollRef);
@@ -237,7 +238,8 @@ let pendingScrollTarget: HTMLElement | null = null;
 const processScroll = (): void => {
   rafId = null;
   const target = pendingScrollTarget;
-  if (!target) return;
+  pendingScrollTarget = null;
+  if (!target || target !== scrollRef.value) return;
   const { scrollTop: st, scrollHeight, clientHeight } = target;
   scrollTop.value = st;
   calculateVisibleRange(st);
@@ -352,6 +354,11 @@ watch(
   ],
   () => {
     initializeHeights();
+    // 空状态会卸载滚动容器，新容器从零开始且不会触发滚动事件
+    if (props.items.length === 0) {
+      scrollTop.value = 0;
+      savedScrollTop = 0;
+    }
     calculateVisibleRange(scrollTop.value);
   },
 );
@@ -369,9 +376,6 @@ onMounted(() => {
     if (viewportHeight.value > 0) calculateVisibleRange(scrollTop.value);
   });
 });
-
-/** 滚动位置 */
-let savedScrollTop = 0;
 
 onDeactivated(() => {
   const domTop = scrollRef.value?.scrollTop;

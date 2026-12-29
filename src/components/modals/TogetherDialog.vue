@@ -319,10 +319,13 @@ const onInviteContact = async (peerId: string): Promise<void> => {
 
           <!-- 成员头像条 -->
           <div v-if="multiTogether.members.length" class="flex flex-wrap gap-1.5">
-            <div
+            <RouterLink
               v-for="member in multiTogether.members"
               :key="member.userId"
-              class="flex items-center gap-1.5 rounded-full bg-on-surface/6 px-2 py-1 text-xs"
+              :to="{ name: 'user-profile', params: { uid: member.userId } }"
+              :title="t('community.viewProfile')"
+              class="no-underline text-on-surface hover:bg-on-surface/12 flex items-center gap-1.5 rounded-full bg-on-surface/6 px-2 py-1 text-xs"
+              @click="emit('update:open', false)"
             >
               <SImg
                 v-if="member.avatarUrl"
@@ -330,7 +333,7 @@ const onInviteContact = async (peerId: string): Promise<void> => {
                 class="size-4 rounded-full shrink-0"
               />
               <span class="max-w-24 truncate">{{ member.nickname || member.userId }}</span>
-            </div>
+            </RouterLink>
           </div>
 
           <!-- 待播点歌台（多人房） -->
@@ -526,10 +529,13 @@ const onInviteContact = async (peerId: string): Promise<void> => {
               {{ t("together.members", { count: together.members.length }) }}
             </div>
             <div class="flex flex-wrap gap-2">
-              <div
+              <RouterLink
                 v-for="member in together.members"
                 :key="member.userId"
-                class="flex items-center gap-2 px-2.5 py-1.5 rounded-full border border-solid border-outline-variant/20 bg-on-surface/6"
+                :to="{ name: 'user-profile', params: { uid: member.userId } }"
+                :title="t('community.viewProfile')"
+                class="no-underline text-on-surface hover:bg-on-surface/12 flex items-center gap-2 px-2.5 py-1.5 rounded-full border border-solid border-outline-variant/20 bg-on-surface/6"
+                @click="emit('update:open', false)"
               >
                 <SImg
                   v-if="member.avatarUrl"
@@ -552,7 +558,7 @@ const onInviteContact = async (peerId: string): Promise<void> => {
                 <STag v-else-if="member.userId === myUserId" size="small">
                   {{ t("together.me") }}
                 </STag>
-              </div>
+              </RouterLink>
               <div
                 v-if="together.members.length < 2"
                 class="flex items-center px-2.5 py-1.5 text-xs text-on-surface-variant"

@@ -65,6 +65,18 @@ const handleStatClick = (key: "playlist" | "album" | "artist"): void => {
   router.push({ path: "/favorites", query: { tab: key } });
 };
 
+/** 从账号菜单进入自己的公开资料或粉丝列表。 */
+const openProfile = (fans = false): void => {
+  const uid = user.profile?.userId;
+  if (!uid) return;
+  popoverOpen.value = false;
+  void router.push({
+    name: "user-profile",
+    params: { uid },
+    query: fans ? { tab: "followers" } : {},
+  });
+};
+
 const handleLogout = async (): Promise<void> => {
   popoverOpen.value = false;
   const ok = await dialog.confirm({
@@ -84,7 +96,7 @@ const handleLogout = async (): Promise<void> => {
     v-model:open="popoverOpen"
     trigger="click"
     align="end"
-    content-class="w-40"
+    content-class="w-56"
   >
     <template #trigger>
       <div
@@ -147,6 +159,24 @@ const handleLogout = async (): Promise<void> => {
         {{ user.profile.signature }}
       </span>
       <SDivider class="w-full" />
+      <div class="flex w-full gap-2">
+        <SButton
+          class="flex-1 whitespace-nowrap"
+          variant="secondary"
+          size="small"
+          @click="openProfile()"
+        >
+          {{ t("community.myProfile") }}
+        </SButton>
+        <SButton
+          class="flex-1 whitespace-nowrap"
+          variant="secondary"
+          size="small"
+          @click="openProfile(true)"
+        >
+          {{ t("community.myFans") }}
+        </SButton>
+      </div>
       <!-- 收藏计数 -->
       <div class="w-full flex items-stretch justify-around gap-1">
         <div

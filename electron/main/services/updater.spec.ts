@@ -64,7 +64,7 @@ const info = {
   version: "1.3.0",
   releaseDate: "2026-09-30",
   releaseNotes: "notes",
-  files: [{ url: "app-x64.exe", size: 10, sha512: "hash" }],
+  files: [{ url: "SPlayer-NCM-1.3.0-x64-setup.exe", size: 10, sha512: "hash" }],
 };
 const available = { isUpdateAvailable: true, updateInfo: info };
 const none = { isUpdateAvailable: false, updateInfo: info };
@@ -109,6 +109,63 @@ describe.each(["win32", "linux"])("统一更新任务（%s）", (platform) => {
       Object.defineProperty(process, "platform", platformDescriptor);
       vi.unstubAllEnvs();
     }
+  });
+
+  it.each(["stable", "beta", "nightly"])("只从 fork 读取 %s 更新", async (channel) => {
+    mocks.channel = channel;
+    const service = await import("./updater");
+    service.initUpdater();
+    service.checkForUpdates(true);
+    await flushPromises();
+    expect(mocks.feed).toHaveBeenCalledWith(
+      channel === "nightly"
+        ? {
+            provider: "generic",
+            url: "https://github.com/EPower233/SPlayer-Next/releases/download/nightly",
+          }
+        : { provider: "github", owner: "EPower233", repo: "SPlayer-Next" },
+    );
+    expect(service.getUpdateState().meta?.releaseUrl).toMatch(
+      /^https:\/\/github\.com\/EPower233\/SPlayer-Next\/releases\/tag\//,
+    );
+  });
+
+  it.each([
+    ["旧版", ["SPlayer-Next-1.3.0-x64-setup.exe"]],
+    ["缺少包名", []],
+    ["旧版目录下的其他应用", ["https://example.com/SPlayer-NCM-1.3.0/app.exe"]],
+    ["混合清单", ["SPlayer-NCM-1.3.0-x64-setup.exe", "SPlayer-Next-1.3.0-arm64-setup.exe"]],
+  ] as const)("忽略 fork 中的%s，不提供下载和安装", async (_, urls) => {
+    mocks.check.mockResolvedValueOnce({
+      isUpdateAvailable: true,
+      updateInfo: { ...info, files: urls.map((url) => ({ url, size: 10, sha512: "hash" })) },
+    });
+    const service = await import("./updater");
+    service.initUpdater();
+    service.checkForUpdates(true);
+    await flushPromises();
+    expect(service.getUpdateState()).toMatchObject({ phase: "upToDate", meta: null });
+    service.downloadUpdate();
+    service.quitAndInstall();
+    expect(mocks.download).not.toHaveBeenCalled();
+    expect(mocks.install).not.toHaveBeenCalled();
+  });
+
+  it("同一版本的 Linux 与多架构更新包均可识别", async () => {
+    const urls = [
+      "splayer-ncm-1.3.0-x64.AppImage",
+      "splayer-ncm-1.3.0-arm64.deb",
+      "https://example.com/releases/SPlayer-NCM-1.3.0-arm64.zip?download=1",
+    ];
+    mocks.check.mockResolvedValueOnce({
+      isUpdateAvailable: true,
+      updateInfo: { ...info, files: urls.map((url) => ({ url, size: 10, sha512: "hash" })) },
+    });
+    const service = await import("./updater");
+    service.initUpdater();
+    service.checkForUpdates(true);
+    await flushPromises();
+    expect(service.getUpdateState().phase).toBe("available");
   });
 
   it("nightly 安装版尊重显式 stable，且下载完成后不自动退出安装", async () => {

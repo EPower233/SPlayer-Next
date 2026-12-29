@@ -1,4 +1,4 @@
 provider: github
-owner: SPlayer-Dev
+owner: EPower233
 repo: SPlayer-Next
-updaterCacheDirName: splayer-next-updater
+updaterCacheDirName: splayer-ncm-updater

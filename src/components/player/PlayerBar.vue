@@ -2,6 +2,7 @@
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import { useMediaStore } from "@/stores/media";
+import LikedIcon from "@/components/player/LikedIcon.vue";
 import { useFavorite } from "@/composables/useFavorite";
 import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
 import { useTrackMenu } from "@/composables/useTrackMenu";
@@ -69,7 +70,7 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
               >
                 <template #icon>
                   <SIconSwap :active="fav.isLiked(media.track)">
-                    <template #on><IconMaterialSymbolsFavoriteRounded /></template>
+                    <template #on><LikedIcon :track="media.track" /></template>
                     <template #off><IconMaterialSymbolsFavoriteOutlineRounded /></template>
                   </SIconSwap>
                 </template>
@@ -155,7 +156,7 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
             >
               <template #icon>
                 <SIconSwap :active="fav.isLiked(media.track)">
-                  <template #on><IconMaterialSymbolsFavoriteRounded /></template>
+                  <template #on><LikedIcon :track="media.track" /></template>
                   <template #off><IconMaterialSymbolsFavoriteOutlineRounded /></template>
                 </SIconSwap>
               </template>

@@ -1,4 +1,29 @@
 {
+  "community": {
+    "searchUsers": "Search users for “{keyword}”",
+    "openUid": "View user with UID {id}",
+    "copyUid": "Copy user ID",
+    "loadMore": "Load more",
+    "users": "Users",
+    "myProfile": "My profile",
+    "myFans": "My followers",
+    "viewProfile": "View profile",
+    "profile": "User profile",
+    "playlists": "Playlists",
+    "ranking": "Top tracks",
+    "followers": "Followers",
+    "following": "Following",
+    "fanCount": "Followers · {count}",
+    "followCount": "Following · {count}",
+    "listenCount": "Tracks heard · {count}",
+    "created": "Created",
+    "saved": "Saved",
+    "refresh": "Refresh profile",
+    "unavailable": "Profile unavailable",
+    "inaccessible": "This list may be private or could not be loaded",
+    "empty": "Nothing to show",
+    "bothLiked": "You both like this track"
+  },
   "update": {
     "dialogTitle": "New Version Available",
     "later": "Later",
@@ -18,25 +43,25 @@
     "finish": "Finish",
     "footer": "You can adjust anything skipped here anytime in Settings",
     "welcome": {
-      "title": "Welcome to SPlayer-Next",
-      "subtitle": "A modern desktop music player — a few quick steps and you're ready",
+      "title": "Welcome to SPlayer NCM",
+      "subtitle": "Find new music in a friend’s playlists and listen together.",
       "start": "Get Started",
       "features": {
+        "community": {
+          "title": "Listener profiles",
+          "desc": "Find listeners, playlists and top tracks"
+        },
+        "together": {
+          "title": "Listen Together",
+          "desc": "Share playback and see your mutual likes"
+        },
+        "relay": {
+          "title": "Continue listening",
+          "desc": "Pick up where you left off on another device"
+        },
         "local": {
-          "title": "Local Library",
-          "desc": "Scan folders, organize your library automatically"
-        },
-        "quality": {
-          "title": "Lossless Audio",
-          "desc": "Native audio engine with broad lossless format support"
-        },
-        "streaming": {
-          "title": "Streaming Servers",
-          "desc": "Subsonic / Jellyfin / Emby and more"
-        },
-        "lyrics": {
-          "title": "Rich Lyrics",
-          "desc": "AMLL word-by-word lyrics, plus desktop, Dynamic Island and taskbar lyrics"
+          "title": "Local library",
+          "desc": "Scan your folders and organize your music"
         }
       }
     },
@@ -49,7 +74,7 @@
     },
     "library": {
       "title": "Local Music Library",
-      "subtitle": "Add folders to scan and SPlayer-Next will index them automatically. You can add more later."
+      "subtitle": "Add folders to scan and SPlayer NCM will index them automatically. You can add more later."
     },
     "streaming": {
       "title": "Streaming Servers",
@@ -71,7 +96,7 @@
     },
     "hotkeys": {
       "title": "Keyboard Shortcuts",
-      "subtitle": "SPlayer-Next ships with complete playback shortcuts you can use whenever you need them.",
+      "subtitle": "SPlayer NCM ships with complete playback shortcuts you can use whenever you need them.",
       "tips": {
         "global": {
           "title": "Global shortcuts",
@@ -293,9 +318,9 @@
     "reload": "Reload",
     "devtools": "Developer Tools",
     "globalSettings": "Global Settings",
-    "searchPlaceholder": "Search songs, artists or albums",
+    "searchPlaceholder": "Search music or users",
     "searchGoto": "Search for \"{keyword}\"",
-    "searchCommandHint": "Search songs, or type / for commands",
+    "searchCommandHint": "Search music, users or UIDs, or type / for commands",
     "searchCommandTip": "Type to jump to a setting or page, or run a common action",
     "searchSection": {
       "quick": "Quick",
@@ -353,10 +378,10 @@
     "error": {
       "unsupported": "System audio capture is not supported on this platform",
       "no-device": "No audio input device found",
-      "permission-denied": "Allow SPlayer to record {source} in system settings",
+      "permission-denied": "Allow SPlayer NCM to record {source} in system settings",
       "capture-failed": "Audio capture failed",
       "silent-input": "No sound detected, please check audio output",
-      "silent-system-mac": "No system audio detected. Play audio in another app and allow SPlayer to record system audio in System Settings under Privacy & Security",
+      "silent-system-mac": "No system audio detected. Play audio in another app and allow SPlayer NCM to record system audio in System Settings under Privacy & Security",
       "network": "Matching service unavailable, please try again later",
       "afp-unavailable": "Audio fingerprint library unavailable",
       "unknown": "Recognition failed, please try again"
@@ -822,6 +847,8 @@
     "needLogin": "Sign in to your NCM account to sync playback queue and progress across devices",
     "pausedDuringTogether": "Listen Together is active — cross-device relay uploads are automatically paused",
     "autoSubmitTitle": "Auto-sync queue & progress",
+    "autoContinueTitle": "Resume on startup or sign-in",
+    "autoContinueDesc": "Restore your NCM queue and position when idle. Playback follows your autoplay setting. Listen Together takes priority.",
     "autoSubmitDesc": "Automatically sync NCM queue and playback position so you can continue seamlessly on mobile or desktop",
     "lastSynced": "Last synced: {time}",
     "pullNow": "Pull & Continue Playback",
@@ -1004,7 +1031,8 @@
       "checking": "Checking",
       "newVersion": "Update Available",
       "openLogs": "Open Logs",
-      "officialSite": "Official Site",
+      "edition": "An unofficial NCM edition of SPlayer-Next",
+      "officialSite": "Upstream website",
       "showMore": "More Contributors",
       "collapse": "Collapse",
       "commit": "Commit",
@@ -2774,8 +2802,8 @@
     "resolveInvite": "Check invite",
     "resolvingInvite": "Checking…",
     "resolveFailed": "Couldn’t verify a two-person invite. Try again or paste the full link.",
-    "detachHint": "Check that the other client is already in the room. Disconnecting here pauses SPlayer and stops syncing. NCM manages how long the room stays open.",
-    "detached": "SPlayer disconnected without sending a leave request.",
+    "detachHint": "Check that the other client is already in the room. Disconnecting here pauses SPlayer NCM and stops syncing. NCM manages how long the room stays open.",
+    "detached": "SPlayer NCM disconnected without sending a leave request.",
     "members": "Members ({count}/2)",
     "host": "Host",
     "me": "You",

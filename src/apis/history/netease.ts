@@ -6,7 +6,7 @@ import type { Track } from "@shared/types/player";
 import type { NeteaseSong } from "@shared/types/platform/netease";
 import type { CoverItem } from "@/types/artist";
 import { netease as neteaseApi } from "@/apis/netease";
-import { songsToTracks, withPicSize } from "@/utils/format/netease";
+import { ensureOk, songsToTracks, withPicSize } from "@/utils/format/netease";
 
 /** 云端听歌排行单条 */
 export interface CloudRankingItem {
@@ -102,9 +102,11 @@ export const fetchCloudPlayRanking = async (
   type: 0 | 1,
 ): Promise<CloudRankingItem[]> => {
   const body = await neteaseApi.user_record<{
+    code?: number;
     weekData?: Array<{ playCount?: number; score?: number; song?: NeteaseSong }>;
     allData?: Array<{ playCount?: number; score?: number; song?: NeteaseSong }>;
   }>({ uid, type, limit: 100 });
+  if (body?.code != null) ensureOk(body);
   const rawList = (type === 1 ? body?.weekData : body?.allData) ?? [];
   const songs = rawList
     .map((row) => row?.song)

@@ -230,9 +230,12 @@ impl Worker {
             .large_image(&data.cover_url)
             .large_text(&data.meta.album)
             .small_image(ICON_KEY)
-            .small_text("SPlayer");
+            .small_text("SPlayer NCM");
 
-        let buttons = vec![Button::new("SPlayer", "https://github.com/imsyy/SPlayer")];
+        let buttons = vec![Button::new(
+            "SPlayer NCM",
+            "https://github.com/EPower233/SPlayer-Next",
+        )];
 
         let status_type = match display_mode {
             DiscordDisplayMode::Name => StatusDisplayType::Name,

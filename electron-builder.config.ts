@@ -1,6 +1,8 @@
 import type { Configuration } from "electron-builder";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import afterAllArtifactBuild from "./scripts/after-all-artifact-build";
+import { APP_ID, PRODUCT_NAME, RELEASE_REPO } from "./shared/constants/product";
 import { SUPPORTED_AUDIO_EXTENSIONS } from "./shared/utils/audioFile";
 
 /** 音频后缀注册为文件关联 */
@@ -10,6 +12,7 @@ const fileAssociations = [...SUPPORTED_AUDIO_EXTENSIONS].map((extension) => {
     ext,
     description: `${ext.toUpperCase()} Audio File`,
     role: "Viewer" as const,
+    rank: "Alternate" as const,
   };
 });
 
@@ -31,13 +34,12 @@ if (updateChannel !== inferredUpdateChannel) {
 }
 
 const config: Configuration = {
-  appId: "top.imsyy.splayer-next",
-  productName: "SPlayer-Next",
+  appId: APP_ID,
+  productName: PRODUCT_NAME,
   copyright: "Copyright © imsyy 2025",
   directories: { buildResources: "public" },
-  fileAssociations,
   afterPack: "./scripts/after-pack.ts",
-  afterAllArtifactBuild: "./scripts/after-all-artifact-build.ts",
+  afterAllArtifactBuild,
   compression: "maximum",
   generateUpdatesFilesForAllChannels: true,
   files: [
@@ -114,16 +116,14 @@ const config: Configuration = {
     },
   ],
   win: {
-    executableName: "SPlayer-Next",
+    executableName: PRODUCT_NAME,
     icon: "public/icons/logo.ico",
-    artifactName: "${productName}-${version}-${arch}-portable.${ext}",
+    artifactName: "SPlayer-NCM-${version}-${arch}-portable.${ext}",
     forceCodeSigning: false,
     target: ["nsis", "zip"],
-    protocols: [{ name: "Orpheus Protocol", schemes: ["orpheus"] }],
   },
   nsis: {
     oneClick: false,
-    guid: "top.imsyy.splayer-next",
     installerIcon: "public/icons/logo.ico",
     uninstallerIcon: "public/icons/logo.ico",
     installerHeader: "build/installer/header.bmp",
@@ -131,18 +131,19 @@ const config: Configuration = {
     uninstallerSidebar: "build/installer/sidebar.bmp",
     include: "build/installer/installer.nsh",
     installerLanguages: ["en_US", "zh_CN"],
-    artifactName: "${productName}-${version}-${arch}-setup.${ext}",
-    shortcutName: "SPlayer Next",
-    uninstallDisplayName: "SPlayer Next",
+    artifactName: "SPlayer-NCM-${version}-${arch}-setup.${ext}",
+    shortcutName: PRODUCT_NAME,
+    uninstallDisplayName: PRODUCT_NAME,
     createDesktopShortcut: "always",
     allowElevation: true,
     allowToChangeInstallationDirectory: true,
     license: "build/license.txt",
   },
   mac: {
-    executableName: "SPlayer-Next",
+    executableName: PRODUCT_NAME,
+    fileAssociations,
     icon: "public/icons/icon.icns",
-    artifactName: "${productName}-${version}-${arch}.${ext}",
+    artifactName: "SPlayer-NCM-${version}-${arch}.${ext}",
     identity: null,
     hardenedRuntime: false,
     notarize: false,
@@ -158,15 +159,23 @@ const config: Configuration = {
         "Application requests access to the user's Documents folder.",
       NSDownloadsFolderUsageDescription:
         "Application requests access to the user's Downloads folder.",
-      CFBundleURLTypes: [{ CFBundleURLName: "Orpheus Protocol", CFBundleURLSchemes: ["orpheus"] }],
+      CFBundleURLTypes: [
+        {
+          CFBundleURLName: APP_ID,
+          CFBundleURLSchemes: ["orpheus"],
+          CFBundleTypeRole: "Viewer",
+          LSHandlerRank: "Alternate",
+        },
+      ],
     },
     target: ["dmg", "zip"],
   },
   dmg: {
-    artifactName: "${productName}-${version}-${arch}.${ext}",
+    artifactName: "SPlayer-NCM-${version}-${arch}.${ext}",
   },
   linux: {
-    executableName: "SPlayer-Next",
+    executableName: "splayer-ncm",
+    fileAssociations,
     icon: "public/icons/favicon-512x512.png",
     artifactName: "${name}-${version}-${arch}.${ext}",
     maintainer: "imsyy.top",
@@ -215,8 +224,7 @@ const config: Configuration = {
   },
   publish: {
     provider: "github",
-    owner: "SPlayer-Dev",
-    repo: "SPlayer-Next",
+    ...RELEASE_REPO,
     channel: updateChannel,
   },
 };

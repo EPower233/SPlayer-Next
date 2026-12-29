@@ -3,6 +3,7 @@ import type { QualityLevel } from "@/utils/quality";
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
+import LikedIcon from "@/components/player/LikedIcon.vue";
 import { useFavorite } from "@/composables/useFavorite";
 import { useDownload, buildDownloadQualityItems } from "@/composables/useDownload";
 import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
@@ -86,7 +87,7 @@ const showComments = (): void => {
       >
         <template #icon>
           <SIconSwap :active="fav.isLiked(displayTrack)">
-            <template #on><IconMaterialSymbolsFavoriteRounded /></template>
+            <template #on><LikedIcon :track="displayTrack" /></template>
             <template #off><IconMaterialSymbolsFavoriteOutlineRounded /></template>
           </SIconSwap>
         </template>

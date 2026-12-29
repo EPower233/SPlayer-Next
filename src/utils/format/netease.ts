@@ -1,6 +1,7 @@
 import type { Album, Artist, AudioQuality, Playlist, Track } from "@shared/types/player";
 import type { UserSubcount } from "@/types/user";
 import type { NeteasePrivilege, NeteaseSong } from "@shared/types/platform/netease";
+import { validUserId } from "@/utils/link";
 
 /** NCM mark 位标识中的脏标（1 << 20） */
 const NETEASE_EXPLICIT_MARK = 1 << 20;
@@ -158,17 +159,21 @@ export const songsToTracks = (
 };
 
 /**
- * 歌单条目 → 应用层 Playlist
+ * 将歌单及可访问的创建者编号转为应用层 Playlist
  * 适用 `/user/playlist` 与 `/playlist/detail` 的 playlist 字段
  */
-export const toPlaylist = (raw: any): Playlist => ({
-  id: String(raw.id),
-  name: raw.name,
-  cover: withPicSize(raw.coverImgUrl),
-  description: raw.description,
-  trackCount: raw.trackCount,
-  owner: raw.creator?.nickname,
-});
+export const toPlaylist = (raw: any): Playlist => {
+  const ownerId = raw.creator?.userId ?? raw.userId;
+  return {
+    id: String(raw.id),
+    name: raw.name,
+    cover: withPicSize(raw.coverImgUrl),
+    description: raw.description,
+    trackCount: raw.trackCount,
+    owner: raw.creator?.nickname,
+    ownerId: validUserId(ownerId) ? String(ownerId) : undefined,
+  };
+};
 
 /** 收藏专辑（/album/sublist 元素）→ 应用层 Album */
 export const toAlbum = (raw: any): Album => ({

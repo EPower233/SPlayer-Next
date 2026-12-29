@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useDataStore } from "@/stores/data";
 import { useStatusStore } from "@/stores/status";
-import { parseMusicLink } from "@/utils/link";
+import { parseMusicLink, parseUserLink, validUserId } from "@/utils/link";
 import { dialog } from "@/composables/useDialog";
 import { useSearchCommands, type SearchCommandSection } from "@/composables/useSearchCommands";
 import { useSearchResults } from "@/composables/useSearchResults";
@@ -27,13 +27,21 @@ const searchQuery = ref("");
 const recognitionOpen = ref(false);
 
 const trimmedQuery = computed(() => searchQuery.value.trim());
+const profileLink = computed(() => parseUserLink(trimmedQuery.value));
+const searchingUsers = computed(
+  () =>
+    route.name === "search" &&
+    route.query.tab === "users" &&
+    status.searchPlatform === "netease" &&
+    !route.query.plugin,
+);
 
 /** 以「/」开头进入命令模式 */
 const isCommand = computed(() => trimmedQuery.value.startsWith("/"));
 const commandKeyword = computed(() => trimmedQuery.value.slice(1).trim().toLowerCase());
 const { sections: commandSections } = useSearchCommands(commandKeyword, isCommand, close);
 const { resultSections, playedSections, loadPlayedTracks, openResource } = useSearchResults(
-  trimmedQuery,
+  computed(() => (profileLink.value ? "" : trimmedQuery.value)),
   close,
 );
 
@@ -43,8 +51,9 @@ const parsedLink = computed(() => parseMusicLink(trimmedQuery.value));
 /**
  * 提交关键词并保留当前搜索来源
  * @param raw - 输入的搜索关键词
+ * @param users - 直接查看 NCM 用户结果
  */
-const submit = (raw: string): void => {
+const submit = (raw: string, users = false): void => {
   const word = raw.trim();
   if (!word) return;
   data.addSearchHistory(word);
@@ -52,6 +61,7 @@ const submit = (raw: string): void => {
     name: "search",
     query: {
       q: word,
+      tab: users ? "users" : undefined,
       ...(route.name === "search"
         ? {
             platform: route.query.platform,
@@ -64,7 +74,17 @@ const submit = (raw: string): void => {
   close();
 };
 
-const onSubmit = (): void => submit(trimmedQuery.value);
+/** 主页入口保留原始字符串编号，避免长 UID 被数字转换截断 */
+const openProfile = (uid: string): void => {
+  close();
+  void router.push({ name: "user-profile", params: { uid } });
+};
+
+/** 已在用户分类时沿用该分类，明确的主页链接或 UID 直接打开 */
+const onSubmit = (): void => {
+  if (profileLink.value) return openProfile(profileLink.value);
+  submit(trimmedQuery.value, searchingUsers.value);
+};
 
 /** 二次确认后清空搜索历史 */
 const onClearHistory = async (): Promise<void> => {
@@ -76,9 +96,10 @@ const onClearHistory = async (): Promise<void> => {
   if (ok) data.clearSearchHistory();
 };
 
-/** 快捷跳转：识别到的音乐链接与搜索当前关键词 */
+/** 数字关键词保留普通搜索，同时提供按 UID 打开主页的入口 */
 const quickSection = computed<SearchCommandSection>(() => {
   const link = parsedLink.value;
+  const uid = profileLink.value ?? (validUserId(trimmedQuery.value) ? trimmedQuery.value : null);
   return {
     kind: "quick",
     icon: IconLucideZap,
@@ -94,12 +115,36 @@ const quickSection = computed<SearchCommandSection>(() => {
             },
           ]
         : []),
-      {
-        id: "quick",
-        label: t("nav.searchGoto", { keyword: trimmedQuery.value }),
-        arrow: true,
-        action: onSubmit,
-      },
+      ...(profileLink.value
+        ? []
+        : [
+            {
+              id: "quick",
+              label: t("nav.searchGoto", { keyword: trimmedQuery.value }),
+              arrow: true,
+              action: () => submit(trimmedQuery.value),
+            },
+          ]),
+      ...(uid
+        ? [
+            {
+              id: "quick-profile",
+              label: t("community.openUid", { id: uid }),
+              arrow: true,
+              action: () => openProfile(uid),
+            },
+          ]
+        : []),
+      ...(status.searchPlatform === "netease" && !route.query.plugin && !link && !profileLink.value
+        ? [
+            {
+              id: "quick-users",
+              label: t("community.searchUsers", { keyword: trimmedQuery.value }),
+              arrow: true,
+              action: () => submit(trimmedQuery.value, true),
+            },
+          ]
+        : []),
     ],
   };
 });

@@ -4,6 +4,7 @@ import { fetchAlbum } from "@/apis/album/netease";
 import { fetchPlaylist } from "@/apis/playlist/netease";
 import type { LoadCollectionOptions } from "./types";
 
+/** 分批加载 NCM 合集，歌单更新时保留创建者主页入口 */
 export const loadNeteaseCollection = async (
   type: CollectionType,
   id: string,
@@ -40,6 +41,7 @@ export const loadNeteaseCollection = async (
     cover?: string;
     description?: string;
     creator?: string;
+    creatorId?: string;
     count?: number;
   };
   const current = (): Collection | null =>
@@ -52,6 +54,7 @@ export const loadNeteaseCollection = async (
           cover: meta.cover,
           description: meta.description,
           creator: meta.creator,
+          creatorId: meta.creatorId,
           tracks: [...tracks],
           trackCount: meta.count ?? tracks.length,
         }
@@ -64,6 +67,7 @@ export const loadNeteaseCollection = async (
         cover: value.cover,
         description: value.description,
         creator: value.owner,
+        creatorId: value.ownerId,
         count: value.trackCount,
       };
       if (!options.signal?.aborted) options.onUpdate(current());

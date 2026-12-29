@@ -50,8 +50,8 @@ vi.mock("@/services/lyric/loader", () => ({
   watchLyricPreference: vi.fn(),
 }));
 vi.mock("@/services/coverLoader", () => ({ loadCoverForTrack: vi.fn() }));
-vi.mock("@/services/abLoop", () => ({ reset: vi.fn() }));
-vi.mock("@/services/cacheScheduler", () => ({ cancel: vi.fn(), schedule: vi.fn() }));
+vi.mock("@/services/abLoop", () => ({ reset: vi.fn(), checkLoop: vi.fn() }));
+vi.mock("@/services/cacheScheduler", () => ({ cancel: vi.fn(), schedule: vi.fn(), tick: vi.fn() }));
 vi.mock("@/services/deviceVolume", () => ({ getDeviceVolume: vi.fn(), setDeviceVolume: vi.fn() }));
 vi.mock("@/composables/useFavorite", () => ({ useFavorite: vi.fn() }));
 vi.mock("@/composables/useToast", () => ({ toast: { error: mocks.toast, warning: mocks.toast } }));
@@ -656,5 +656,87 @@ describe("一起听实际加载路径中的权限检查", () => {
     await next;
     expect(mocks.load).not.toHaveBeenCalled();
     expect(status.trackLoading).toBe(false);
+  });
+});
+
+describe("一起听单曲循环", () => {
+  beforeEach(async () => {
+    const room = (await import("@/stores/together")).useTogetherStore();
+    room.state = "active";
+    status.state = "playing";
+    status.repeatMode = "one";
+    playback.setPlaying(true);
+  });
+
+  it("自然结束到重播之间不向房间暴露一次停止", async () => {
+    await events.handleEvent({
+      type: "status",
+      terminal: true,
+      data: {
+        state: "stopped",
+        isFinished: true,
+        position: 180000,
+        duration: 180000,
+        volume: status.volume,
+        speed: 1,
+      },
+    });
+    expect(status.isPlaying).toBe(true);
+    await events.handleEvent({ type: "ended", generation: 5 });
+    expect(mocks.seek).toHaveBeenCalledWith(0, true);
+    expect(status.isPlaying).toBe(true);
+    expect(playback.isPlaying()).toBe(true);
+  });
+
+  it("后台循环后首个位置事件错过起点，重新显示时进度和歌词仍然向前", async () => {
+    const lyric = vi.spyOn(media, "updateLyricIndex");
+    await events.handleEvent({ type: "ended", generation: 7 });
+    expect(mocks.play).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(8000);
+    await events.handleEvent({ type: "position", data: { position: 8000, duration: 180000 } });
+    expect(player.isSeeking()).toBe(false);
+    expect(status.position).toBeCloseTo(8000, -2);
+    expect(lyric).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(playback.getCurrentTime()).toBeGreaterThan(8800);
+  });
+
+  it("重播后的旧曲尾帧不让时间轴跳回末尾", async () => {
+    await events.handleEvent({ type: "ended", generation: 9 });
+    await events.handleEvent({ type: "position", data: { position: 179990, duration: 180000 } });
+    expect(status.position).toBe(0);
+    await vi.advanceTimersByTimeAsync(300);
+    await events.handleEvent({ type: "position", data: { position: 300, duration: 180000 } });
+    expect(player.isSeeking()).toBe(false);
+    expect(status.position).toBeCloseTo(300, -2);
+  });
+
+  it("共同播放权限被收回后不会假装仍在循环", async () => {
+    const room = (await import("@/stores/together")).useTogetherStore();
+    vi.spyOn(room, "canPlayTogether").mockReturnValue(false);
+    await events.handleEvent({ type: "ended", generation: 10 });
+    expect(mocks.play).not.toHaveBeenCalled();
+    expect(status.isPlaying).toBe(false);
+    expect(playback.isPlaying()).toBe(false);
+  });
+
+  it("真实的音源失败或暂停依旧更新 UI", async () => {
+    await events.handleEvent({
+      type: "status",
+      terminal: true,
+      data: {
+        state: "stopped",
+        isFinished: false,
+        position: 1000,
+        duration: 180000,
+        volume: status.volume,
+        speed: 1,
+      },
+    });
+    expect(status.isPlaying).toBe(false);
+    expect(playback.isPlaying()).toBe(false);
+    await player.pause();
+    await events.handleEvent({ type: "ended", generation: 8 });
+    expect(mocks.play).not.toHaveBeenCalled();
   });
 });

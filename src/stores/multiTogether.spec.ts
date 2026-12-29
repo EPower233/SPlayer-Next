@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   together_multi_status: vi.fn().mockResolvedValue({ code: 200, data: {} }),
   together_multi_msg_history: vi.fn().mockResolvedValue({ code: 200, data: { msgs: [] } }),
   together_multi_chat_send: vi.fn().mockResolvedValue({ code: 200 }),
+  together_multi_invite: vi.fn().mockResolvedValue({ code: 200 }),
   follow_listen_create: vi.fn(),
   follow_listen_join: vi.fn(),
   follow_listen_status: vi.fn(),
@@ -34,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   mediaTrack: null as Track | null,
   queue: [] as Track[],
   currentPos: 0,
+  isPlaying: true,
 }));
 
 vi.mock("@/apis/netease", () => ({
@@ -47,6 +49,7 @@ vi.mock("@/apis/netease", () => ({
     together_multi_status: mocks.together_multi_status,
     together_multi_msg_history: mocks.together_multi_msg_history,
     together_multi_chat_send: mocks.together_multi_chat_send,
+    together_multi_invite: mocks.together_multi_invite,
     follow_listen_create: mocks.follow_listen_create,
     follow_listen_join: mocks.follow_listen_join,
     follow_listen_status: mocks.follow_listen_status,
@@ -72,7 +75,7 @@ vi.mock("@/stores/together", () => ({
 }));
 
 vi.mock("@/stores/status", () => ({
-  useStatusStore: () => ({ isPlaying: true }),
+  useStatusStore: () => ({ isPlaying: mocks.isPlaying }),
 }));
 
 vi.mock("@/stores/media", () => ({
@@ -129,6 +132,7 @@ describe("multi-user & follow listen together", () => {
     mocks.mediaTrack = makeTrack("26092806");
     mocks.queue.length = 0;
     mocks.currentPos = 0;
+    mocks.isPlaying = true;
   });
 
   afterEach(() => {
@@ -397,6 +401,7 @@ describe("multi-user & follow listen together", () => {
   });
 
   it("加入多人房后按服务端时钟自动切歌对齐进度，支持点歌台操作、本地暂停隔离与房间聊天", async () => {
+    vi.useFakeTimers();
     const store = useMultiTogetherStore();
     mocks.together_multi_ack.mockResolvedValueOnce({ code: 200, data: { success: true } });
     mocks.together_multi_heartbeat.mockResolvedValue({
@@ -456,9 +461,10 @@ describe("multi-user & follow listen together", () => {
     await store.toggleLocalFollowPause();
     expect(store.localMutedFollow).toBe(true);
     expect(mocks.pause).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
     await store.toggleLocalFollowPause();
     expect(store.localMutedFollow).toBe(false);
-    expect(mocks.seek).toHaveBeenLastCalledWith(42_000);
+    expect(mocks.seek).toHaveBeenLastCalledWith(43_000);
 
     await store.leaveRoom();
     expect(store.isActive).toBe(false);
@@ -534,6 +540,141 @@ describe("multi-user & follow listen together", () => {
       roomId: "flt_room_1",
       uniqueId: "123456",
     });
+  });
+
+  it("房主暂停后不会被自己的过期心跳重新播放或拉回旧曲", async () => {
+    vi.useFakeTimers();
+    const store = useMultiTogetherStore();
+    mocks.follow_listen_create.mockResolvedValueOnce({ code: 200, data: { roomId: "host" } });
+    mocks.follow_listen_heartbeat.mockResolvedValue({
+      code: 200,
+      data: { songId: "55", progress: 18_000, playing: true },
+    });
+    mocks.songsByIds.mockResolvedValue([makeTrack("55")]);
+    mocks.isPlaying = false;
+    expect(await store.createFollowRoom()).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mocks.follow_listen_heartbeat).toHaveBeenCalledWith(
+      expect.objectContaining({ playing: false, songId: "26092806" }),
+    );
+    expect(mocks.playNow).not.toHaveBeenCalled();
+    expect(mocks.play).not.toHaveBeenCalled();
+    expect(mocks.seek).not.toHaveBeenCalled();
+    await store.leaveRoom();
+  });
+
+  it("听众进入暂停中的跟听房不抢播，恢复后对齐，后续暂停和继续各执行一次", async () => {
+    vi.useFakeTimers();
+    const store = useMultiTogetherStore();
+    const data = { songId: "55", progress: 18_000, playing: false };
+    mocks.follow_listen_join.mockResolvedValueOnce({ code: 200, data: { roomId: "guest" } });
+    mocks.follow_listen_heartbeat.mockResolvedValue({ code: 200, data });
+    mocks.songsByIds.mockResolvedValue([makeTrack("55")]);
+    expect(await store.joinFollowRoom("guest")).toBe(true);
+    expect(store.currentSong?.songId).toBe("55");
+    expect(mocks.pause).toHaveBeenCalledOnce();
+    expect(mocks.playNow).not.toHaveBeenCalled();
+    mocks.isPlaying = false;
+    await store.toggleLocalFollowPause();
+    await store.toggleLocalFollowPause();
+    expect(mocks.playNow).not.toHaveBeenCalled();
+    data.playing = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mocks.playNow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "55" }));
+    expect(mocks.seek).toHaveBeenCalledWith(18_000);
+    mocks.mediaTrack = makeTrack("55");
+    mocks.isPlaying = true;
+    mocks.pause.mockClear();
+    mocks.currentPos = 26_500;
+    data.progress = 22_000;
+    data.playing = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mocks.seek).toHaveBeenLastCalledWith(22_000);
+    mocks.isPlaying = false;
+    mocks.currentPos = 22_000;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mocks.pause).toHaveBeenCalledOnce();
+    data.playing = true;
+    data.progress = 23_000;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mocks.seek).toHaveBeenLastCalledWith(23_000);
+    expect(mocks.play).toHaveBeenCalledOnce();
+    expect(mocks.playNow).toHaveBeenCalledOnce();
+    await store.leaveRoom();
+  });
+
+  it("听众主动暂停同步时不会被房主恢复播放，手动恢复追到新歌", async () => {
+    vi.useFakeTimers();
+    const store = useMultiTogetherStore();
+    const data = { songId: "55", progress: 18_000, playing: true };
+    mocks.follow_listen_join.mockResolvedValueOnce({ code: 200, data: { roomId: "guest" } });
+    mocks.follow_listen_heartbeat.mockResolvedValue({ code: 200, data });
+    mocks.songsByIds.mockImplementation(async ([id]: string[]) => [makeTrack(id)]);
+    expect(await store.joinFollowRoom("guest")).toBe(true);
+    expect(mocks.songsByIds).toHaveBeenCalledOnce();
+    mocks.mediaTrack = makeTrack("55");
+    await store.toggleLocalFollowPause();
+    mocks.isPlaying = false;
+    data.playing = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+    data.songId = "66";
+    data.playing = true;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mocks.playNow).toHaveBeenCalledOnce();
+    expect(mocks.play).not.toHaveBeenCalled();
+    expect(store.currentSong?.songId).toBe("66");
+    await vi.advanceTimersByTimeAsync(2_500);
+    await store.toggleLocalFollowPause();
+    expect(mocks.playNow).toHaveBeenLastCalledWith(expect.objectContaining({ id: "66" }));
+    expect(mocks.seek).toHaveBeenLastCalledWith(20_500);
+    await store.leaveRoom();
+  });
+
+  it("暂停心跳缺少进度时不会把听众拖回开头，听众主动暂停时不受房主拖动影响", async () => {
+    vi.useFakeTimers();
+    const store = useMultiTogetherStore();
+    mocks.currentPos = 36_500;
+    mocks.follow_listen_join.mockResolvedValueOnce({ code: 200, data: { roomId: "guest" } });
+    mocks.follow_listen_heartbeat
+      .mockResolvedValueOnce({ code: 200, data: { songId: "26092806", playing: false } })
+      .mockResolvedValue({
+        code: 200,
+        data: { songId: "26092806", playing: false, progress: 12_000 },
+      });
+    expect(await store.joinFollowRoom("guest")).toBe(true);
+    expect(mocks.pause).toHaveBeenCalledOnce();
+    expect(mocks.seek).not.toHaveBeenCalled();
+    await store.toggleLocalFollowPause();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mocks.seek).not.toHaveBeenCalled();
+    expect(mocks.play).not.toHaveBeenCalled();
+    await store.leaveRoom();
+  });
+
+  it("聊天、点歌、邀请和推荐被明确拒绝时不报成功或显示假消息", async () => {
+    const store = useMultiTogetherStore();
+    const denied = { code: 200, data: { success: false, failedMessage: "操作受限" } };
+    mocks.together_multi_ack.mockResolvedValueOnce({ code: 200, data: { success: true } });
+    mocks.together_multi_heartbeat.mockResolvedValue({ code: 200, data: {} });
+    expect(await store.joinMultiRoom("multi")).toBe(true);
+    mocks.together_multi_chat_send.mockResolvedValueOnce(denied);
+    mocks.together_multi_song_operate.mockResolvedValueOnce(denied);
+    mocks.together_multi_invite.mockResolvedValueOnce(denied);
+    expect(await store.sendChatMessage("被拒绝")).toBe(false);
+    expect(store.chatMessages).toHaveLength(0);
+    expect(await store.operateMultiSong("55", 1)).toBe(false);
+    expect(mocks.together_multi_heartbeat).toHaveBeenCalledOnce();
+    expect(await store.inviteFriends(["20002"])).toBe(false);
+    expect(await store.sendChatMessage("重试")).toBe(true);
+    expect(store.chatMessages).toHaveLength(1);
+    await store.leaveRoom();
+    mocks.follow_listen_join.mockResolvedValueOnce({ code: 200, data: { roomId: "guest" } });
+    mocks.follow_listen_heartbeat.mockResolvedValueOnce({ code: 200, data: {} });
+    mocks.follow_listen_rcmd_song.mockResolvedValueOnce(denied);
+    expect(await store.joinFollowRoom("guest")).toBe(true);
+    expect(await store.recommendSongToFollowRoom("55")).toBe(false);
+    expect(store.operating).toBe(false);
+    await store.leaveRoom();
   });
 
   it("退房后旧的曲目查询延迟返回不应触发播放", async () => {

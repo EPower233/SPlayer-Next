@@ -1,3 +1,4 @@
+import { defaultSystemConfig } from "@shared/defaults/settings";
 import type { SettingCategory } from "@/types/settings-schema";
 import McpConfigDialog from "@/components/settings/custom/McpConfigDialog.vue";
 import McpStatusCard from "@/components/settings/custom/McpStatusCard.vue";
@@ -45,7 +46,7 @@ const aiIntegrationCategory: SettingCategory = {
               binding: { store: "settings", path: "system.mcp.port" },
               min: 1024,
               max: 65535,
-              defaultValue: 14559,
+              defaultValue: defaultSystemConfig.mcp.port,
             },
             {
               key: "mcpConfigDetails",

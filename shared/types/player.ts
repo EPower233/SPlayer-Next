@@ -66,6 +66,8 @@ export interface Playlist {
   trackCount?: number;
   /** 创建者 */
   owner?: string;
+  /** 创建者的公开用户编号 */
+  ownerId?: string;
 }
 
 /** 音质信息 */

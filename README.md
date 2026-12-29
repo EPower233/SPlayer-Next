@@ -1,17 +1,14 @@
 <div align="center">
 
-<img alt="SPlayer-Next logo" width="120" height="120" src="public/icons/favicon.png" />
+<img alt="SPlayer NCM" width="120" height="120" src="public/icons/favicon.png" />
 
-<h2>SPlayer-Next</h2>
+<h2>SPlayer NCM</h2>
 
-<p>🎵 Cross-platform desktop music player with rich lyric support and wide audio format compatibility.</p>
+<p>An independent NCM edition of <a href="https://github.com/SPlayer-Dev/SPlayer-Next">SPlayer-Next</a> with Listen Together, listener profiles and cross-device playback.</p>
 
-<p>Successor to <a href="https://github.com/SPlayer-Dev/SPlayer">SPlayer</a>.</p>
+<p>Install it alongside the original app. Sign in separately on first launch. Each app keeps its own settings, local playlists and cache.</p>
 
-[![Stars](https://img.shields.io/github/stars/SPlayer-Dev/SPlayer-Next?style=flat)](https://github.com/SPlayer-Dev/SPlayer-Next/stargazers)
-[![Release](https://img.shields.io/github/v/release/SPlayer-Dev/SPlayer-Next)](https://github.com/SPlayer-Dev/SPlayer-Next/releases)
-[![License](https://img.shields.io/github/license/SPlayer-Dev/SPlayer-Next)](https://github.com/SPlayer-Dev/SPlayer-Next/blob/main/LICENSE)
-[![Issues](https://img.shields.io/github/issues/SPlayer-Dev/SPlayer-Next)](https://github.com/SPlayer-Dev/SPlayer-Next/issues)
+[Source](https://github.com/EPower233/SPlayer-Next) · [License](./LICENSE) · [Upstream project](https://github.com/SPlayer-Dev/SPlayer-Next)
 
 **English** | [简体中文](./README.zh-CN.md)
 

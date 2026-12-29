@@ -1,4 +1,29 @@
 {
+  "community": {
+    "searchUsers": "搜索用户“{keyword}”",
+    "openUid": "查看用户 UID {id}",
+    "copyUid": "复制用户 UID",
+    "loadMore": "加载更多",
+    "users": "用户",
+    "myProfile": "我的主页",
+    "myFans": "我的粉丝",
+    "viewProfile": "查看主页",
+    "profile": "用户主页",
+    "playlists": "歌单",
+    "ranking": "听歌排行",
+    "followers": "粉丝",
+    "following": "关注",
+    "fanCount": "{count} 粉丝",
+    "followCount": "{count} 关注",
+    "listenCount": "听过 {count} 首歌",
+    "created": "创建的歌单",
+    "saved": "收藏的歌单",
+    "refresh": "刷新主页",
+    "unavailable": "暂时无法查看资料",
+    "inaccessible": "暂时无法查看，内容可能未公开或加载失败",
+    "empty": "暂无可见内容",
+    "bothLiked": "你们都喜欢这首歌"
+  },
   "update": {
     "dialogTitle": "发现新版本",
     "later": "稍后",
@@ -18,25 +43,25 @@
     "finish": "完成",
     "footer": "可随时在「设置」中调整本次未配置的内容",
     "welcome": {
-      "title": "欢迎使用 SPlayer-Next",
-      "subtitle": "一个现代化的桌面音乐播放器，完成几步设置即可开始享用",
+      "title": "欢迎使用 SPlayer NCM",
+      "subtitle": "从听友的歌单里发现新歌，和朋友一起听。",
       "start": "开始设置",
       "features": {
+        "community": {
+          "title": "听友主页",
+          "desc": "搜索听友，查看歌单和听歌排行"
+        },
+        "together": {
+          "title": "一起听",
+          "desc": "和朋友同步播放，看看你们共同喜欢的歌"
+        },
+        "relay": {
+          "title": "跨端续播",
+          "desc": "在这台设备上接着听上次的歌"
+        },
         "local": {
           "title": "本地音乐库",
-          "desc": "扫描本地目录，自动整理音乐库"
-        },
-        "quality": {
-          "title": "无损音质",
-          "desc": "原生音频引擎，支持多种无损格式"
-        },
-        "streaming": {
-          "title": "流媒体服务器",
-          "desc": "Subsonic / Jellyfin / Emby 等"
-        },
-        "lyrics": {
-          "title": "丰富歌词体验",
-          "desc": "AMLL 逐字歌词，桌面歌词、灵动岛、任务栏歌词"
+          "desc": "扫描本地文件夹，整理自己的音乐"
         }
       }
     },
@@ -49,11 +74,11 @@
     },
     "library": {
       "title": "本地音乐库",
-      "subtitle": "添加要扫描的音乐文件夹，SPlayer-Next 会自动建立曲库索引。可以添加多个目录，也可以之后再添加"
+      "subtitle": "添加要扫描的音乐文件夹，SPlayer NCM 会自动建立曲库索引。可以添加多个目录，也可以之后再添加"
     },
     "streaming": {
       "title": "流媒体服务器",
-      "subtitle": "SPlayer-Next 支持连接 Subsonic 兼容服务和 Jellyfin / Emby，让你的家庭音乐服务器与播放器无缝集成",
+      "subtitle": "SPlayer NCM 支持连接 Subsonic 兼容服务和 Jellyfin / Emby，让你的家庭音乐服务器与播放器无缝集成",
       "hint": "完成引导后，前往「设置 → 媒体源配置 → 流媒体管理」即可添加服务器并测试连接",
       "servers": {
         "subsonic": "Subsonic 兼容",
@@ -71,7 +96,7 @@
     },
     "hotkeys": {
       "title": "快捷键",
-      "subtitle": "SPlayer-Next 内置了完整的播放控制快捷键，需要时随时调用",
+      "subtitle": "SPlayer NCM 内置了完整的播放控制快捷键，需要时随时调用",
       "tips": {
         "global": {
           "title": "全局快捷键",
@@ -293,9 +318,9 @@
     "reload": "热重载",
     "devtools": "开发者工具",
     "globalSettings": "全局设置",
-    "searchPlaceholder": "搜索歌曲、歌手或专辑",
+    "searchPlaceholder": "搜索音乐或用户",
     "searchGoto": "搜索「{keyword}」",
-    "searchCommandHint": "搜索歌曲，或输入 / 进入命令模式",
+    "searchCommandHint": "搜音乐、用户或 UID，输入 / 查看命令",
     "searchCommandTip": "输入关键词，跳转设置项、页面或执行常用操作",
     "searchSection": {
       "quick": "快捷",
@@ -353,10 +378,10 @@
     "error": {
       "unsupported": "当前平台不支持本机采集",
       "no-device": "未找到可用的音频设备",
-      "permission-denied": "请在系统设置中允许 SPlayer 录制{source}",
+      "permission-denied": "请在系统设置中允许 SPlayer NCM 录制{source}",
       "capture-failed": "音频采集失败",
       "silent-input": "没有采集到声音，请检查音频输出",
-      "silent-system-mac": "未采集到系统声音。请确认其他应用正在播放，并在系统设置的「隐私与安全性」中允许 SPlayer 录制系统音频",
+      "silent-system-mac": "未采集到系统声音。请确认其他应用正在播放，并在系统设置的「隐私与安全性」中允许 SPlayer NCM 录制系统音频",
       "network": "匹配服务不可用，请稍后重试",
       "afp-unavailable": "音频指纹库不可用",
       "unknown": "识别失败，请重试"
@@ -822,6 +847,8 @@
     "needLogin": "登录 NCM 账号后可使用跨端播放进度与队列接力",
     "pausedDuringTogether": "当前正在进行一起听，跨端播放接力上报已自动暂停",
     "autoSubmitTitle": "自动上报播放队列与进度",
+    "autoContinueTitle": "启动或登录时自动续播",
+    "autoContinueDesc": "空闲时接回 NCM 云端队列和进度。是否立即播放沿用启动播放设置，一起听优先恢复",
     "autoSubmitDesc": "播放 NCM 歌曲时自动向云端同步当前队列和毫秒级进度，方便在手机或其他设备上无缝继续",
     "lastSynced": "最近同步：{time}",
     "pullNow": "拉取云端进度并继续播放",
@@ -1004,7 +1031,8 @@
       "checking": "检查中",
       "newVersion": "发现新版本",
       "openLogs": "打开日志",
-      "officialSite": "官方网站",
+      "edition": "基于 SPlayer-Next 的非官方 NCM 增强版",
+      "officialSite": "上游官网",
       "showMore": "更多贡献者",
       "collapse": "收起",
       "commit": "提交",
@@ -2803,8 +2831,8 @@
     "joinAction": "加入房间",
     "leaveAction": "退出房间",
     "detachAction": "仅断开本机",
-    "detachHint": "切回原版前，请先确认另一端已在房间中。仅断开本机会暂停 SPlayer 并停止同步，房间仍由 NCM 管理。",
-    "detached": "SPlayer 已断开同步，未向房间发送退出请求",
+    "detachHint": "切回原版前，请先确认另一端已在房间中。仅断开本机会暂停 SPlayer NCM 并停止同步，房间仍由 NCM 管理。",
+    "detached": "SPlayer NCM 已断开同步，未向房间发送退出请求",
     "reason": {
       "roomEnded": "一起听房间已结束",
       "signedOut": "NCM 账号已变更或登出，一起听已结束",

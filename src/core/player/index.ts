@@ -778,13 +778,22 @@ export const restartCurrentTrack = async (): Promise<void> => {
   }
   const seeking = seek(0, true);
   const token = trackToken;
-  if (!(await seeking) || token !== trackToken || !shouldContinuePlayback()) return;
+  const restarted = await seeking;
+  if (token !== trackToken || !shouldContinuePlayback()) return;
+  if (!restarted) {
+    // 曲尾过渡保留了播放态，权限变化等原因拒绝重播时必须结算为停止
+    useStatusStore().state = "stopped";
+    playback.setPlaying(false);
+    return;
+  }
   const result = await window.api.player.play();
   if (token !== trackToken || !shouldContinuePlayback()) return;
   if (result.success) {
     useStatusStore().state = "playing";
     playback.setPlaying(true);
   } else {
+    useStatusStore().state = "stopped";
+    playback.setPlaying(false);
     await recoverFromSourceFailure(
       { error: result.error ?? ErrorCode.UNKNOWN, httpStatus: result.httpStatus, position: 0 },
       true,
@@ -824,6 +833,10 @@ export const pause = async (): Promise<void> => {
 export const invalidatePlaybackOperation = (): number => {
   loadToken++;
   pendingLoad = undefined;
+  if (seekTarget !== null) {
+    seekTarget = null;
+    playback.setSeeking(false);
+  }
   useStatusStore().transitioning = false;
   return ++trackToken;
 };
@@ -848,9 +861,11 @@ export const stop = async (): Promise<void> => {
 
 /**
  * seek 目标位置（毫秒），非 null 表示正在 seek，
- * 后端推送的 position 必须接近此值才会被接受
+ * 跳转确认前及确认后一秒内过滤偏离目标的旧位置
  */
 let seekTarget: number | null = null;
+/** 跳转已确认后只短暂过滤旧帧。隐藏的主窗口可能错过起点附近的全部推送。 */
+let seekConfirmedAt = Infinity;
 
 /**
  * 判断后端推送的 position 是否已到达 seek 目标附近
@@ -859,10 +874,10 @@ let seekTarget: number | null = null;
  */
 export const hasReachedSeekTarget = (position: number): boolean => {
   if (seekTarget === null) return true;
-  // 容差：后端推送的位置在 seek 目标 ±1s 内视为已到达
-  if (Math.abs(position - seekTarget) < 1000) {
+  // 先过滤上一轮残留的曲尾帧，后台错过起点时按确认后的时间解除限制
+  if (Math.abs(position - seekTarget) < 1000 || performance.now() - seekConfirmedAt >= 1000) {
     seekTarget = null;
-    playback.setSeeking(false);
+    // seek 确认时已恢复插值，不再重置首帧前已走过的时间
     return true;
   }
   return false;
@@ -919,14 +934,18 @@ export const seek = async (posMs: number, restartRound = false): Promise<boolean
 
   // 设置 seek 目标，屏蔽旧 position 推送
   seekTarget = posMs;
+  seekConfirmedAt = Infinity;
 
   const result = await (restartRound
     ? window.api.player.seek(posMs, true)
     : window.api.player.seek(posMs));
   if (token !== trackToken) return false;
   if (result.success) {
+    // 确认后立即恢复插值，不能等主窗口再次可见才解冻时间轴。
+    seekConfirmedAt = performance.now();
+    playback.setSeeking(false);
     status.position = posMs;
-    playback.setCurrentTime(posMs);
+    playback.setCurrentTime(posMs, { force: true });
     seekRevision.value++;
     return true;
   }
@@ -1053,6 +1072,10 @@ export interface PlayFromOptions {
   startIndex?: number;
   /** 队列中曲目共用的播放来源上下文 */
   context?: PlaybackContext;
+  /** 接力时直接从目标位置加载，避免先播开头再跳转 */
+  startPosition?: number;
+  /** 关闭启动自动播放时仅加载到指定位置 */
+  autoPlay?: boolean;
 }
 
 /** 在播放器初始化完成前允许一起听状态暂时不可用 */
@@ -1068,11 +1091,11 @@ const getActiveTogetherStore = (): ReturnType<typeof useTogetherStore> | null =>
 /**
  * 设置队列并开始播放，未指定起点时遵循随机模式
  * @param items - 歌曲列表
- * @param options - 起始位置和播放来源选项
+ * @param options - 起始曲目、进度、播放意图和来源
  */
 export const playFrom = async (
   items: readonly Track[],
-  { startIndex, context }: PlayFromOptions = {},
+  { startIndex, context, startPosition, autoPlay = true }: PlayFromOptions = {},
 ): Promise<void> => {
   if (items.length === 0) return;
   const together = getActiveTogetherStore();
@@ -1105,10 +1128,12 @@ export const playFrom = async (
     queue.shuffleQueue(status.playIndex);
     status.playIndex = 0;
   }
-  if (isSameTrack) {
+  if (isSameTrack && startPosition == null && autoPlay) {
     if (!status.isPlaying) play();
   } else {
-    await loadTrack(status.currentTrack, status.currentPlaybackContext);
+    await loadTrack(status.currentTrack, status.currentPlaybackContext, autoPlay, {
+      startPosition,
+    });
   }
 };
 
@@ -1981,7 +2006,7 @@ export const initPlayer = async (): Promise<void> => {
   scheduleNextTrackPreload();
 };
 
-/** 一起听优先恢复，房间失效且期间无新播放操作时才回退到本地进度 */
+/** 优先恢复一起听，再尝试跨端接力，没有云端进度时沿用本机记录 */
 export const restoreLastTrack = async (): Promise<void> => {
   const together = getActiveTogetherStore();
   if (together?.state === "starting" && together.resuming) {
@@ -1994,6 +2019,17 @@ export const restoreLastTrack = async (): Promise<void> => {
   const status = useStatusStore();
   const settings = useSettingsStore();
   const media = useMediaStore();
+  const initialToken = trackToken;
+  const initialIntent = intentRevision;
+  if (await useRelayStore().autoContinue()) return;
+  if (
+    initialToken !== trackToken ||
+    initialIntent !== intentRevision ||
+    (together && together.state !== "idle") ||
+    status.isPlaying ||
+    status.trackLoading
+  )
+    return;
   const lastTrack = status.currentTrack;
   if (!lastTrack) {
     status.state = "idle";

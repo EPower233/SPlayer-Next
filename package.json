@@ -1,9 +1,9 @@
 {
-  "name": "splayer-next",
-  "productName": "SPlayer-Next",
-  "desktopName": "top.imsyy.splayer_next",
+  "name": "splayer-ncm",
+  "productName": "SPlayer NCM",
+  "desktopName": "io.github.epower233.splayerncm",
   "version": "1.2.1",
-  "description": "Cross-platform desktop music player with rich lyric support and wide audio format compatibility",
+  "description": "An independent NCM edition of SPlayer-Next with Listen Together, listener profiles and cross-device playback",
   "type": "module",
   "packageManager": "pnpm@12.15.0",
   "main": "./out/main/index.js",
@@ -15,10 +15,10 @@
   "homepage": "https://splayer-next.imsyy.top",
   "repository": {
     "type": "git",
-    "url": "https://github.com/SPlayer-Dev/SPlayer-Next"
+    "url": "https://github.com/EPower233/SPlayer-Next"
   },
   "bugs": {
-    "url": "https://github.com/SPlayer-Dev/SPlayer-Next/issues"
+    "url": "https://github.com/EPower233/SPlayer-Next/issues"
   },
   "license": "AGPL-3.0",
   "license-file": "LICENSE",

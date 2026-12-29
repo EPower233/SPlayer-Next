@@ -81,7 +81,7 @@ export default defineConfig({
       __COMMIT_DATE__: JSON.stringify(getGitDate()),
     },
     server: {
-      port: 14558,
+      port: 14567,
       watch: {
         // Rust workspace 在根目录生成 target，避免监听大量构建产物
         ignored: ["**/target/**"],

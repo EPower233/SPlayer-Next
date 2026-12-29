@@ -1231,6 +1231,60 @@ describe("一起听实时消息", () => {
     expect(h.playReports).toHaveLength(2);
   });
 
+  it("推送只发给好友时，较早的推送不能覆盖已提交到服务器的新拖动", async () => {
+    const h = await setup();
+    await h.adapter.seek(53_000);
+    h.controller.onPlaybackChanged(h.adapter.getPlaybackSnapshot());
+    await vi.advanceTimersByTimeAsync(220);
+    const latest = { ...h.playReports.at(-1)!, serverSeq: 1_700_000_000_300, userId: ME };
+    vi.mocked(h.api.getPlaylist).mockResolvedValue(makeList(["1", "2", "3"], [], latest));
+    h.push({
+      kind: "play",
+      play: makePlay("PROGRESS", "2", "PLAY", 13_000, latest.serverSeq - 35, FRIEND),
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(h.adapter.getPlaybackSnapshot().positionMs).toBe(53_000);
+    expect(h.getSeekCalls()).toEqual([53_000]);
+    expect(h.playReports).toHaveLength(2);
+  });
+
+  it("交叉操作的确认请求断网时先执行好友推送，随后恢复最新的本机指令", async () => {
+    const h = await setup();
+    await h.adapter.seek(53_000);
+    h.controller.onPlaybackChanged(h.adapter.getPlaybackSnapshot());
+    await vi.advanceTimersByTimeAsync(220);
+    const latest = { ...h.playReports.at(-1)!, serverSeq: 1_700_000_000_300, userId: ME };
+    vi.mocked(h.api.getPlaylist).mockResolvedValueOnce({ outcome: "unknown", error: "network" });
+    h.push({
+      kind: "play",
+      play: makePlay("PROGRESS", "2", "PLAY", 13_000, latest.serverSeq - 25, FRIEND),
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(h.getSeekCalls()).toEqual([53_000, 13_000]);
+    h.push({ kind: "play", play: latest });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(h.getSeekCalls()).toEqual([53_000, 13_000, 53_000]);
+    expect(h.playReports).toHaveLength(2);
+  });
+
+  it("迟到的快照先改变了本机状态，下一次快照仍能恢复服务器选中的本机指令", async () => {
+    const h = await setup();
+    h.localPause();
+    await vi.advanceTimersByTimeAsync(210);
+    const latest = { ...h.playReports.at(-1)!, serverSeq: 1_700_000_000_300, userId: ME };
+    const older = makePlay("PROGRESS", "2", "PLAY", 13_000, latest.serverSeq - 1, FRIEND);
+    vi.mocked(h.api.getPlaylist)
+      .mockResolvedValueOnce(makeList(["1", "2", "3"], [], older))
+      .mockResolvedValue(makeList(["1", "2", "3"], [], latest));
+    await h.controller.pollOnce();
+    await h.controller.pollOnce();
+    expect(h.isPlaying()).toBe(false);
+    expect(h.adapter.getPlaybackSnapshot().positionMs).toBe(latest.progressMs);
+    await h.controller.pollOnce();
+    expect(h.adapter.pause).toHaveBeenCalledTimes(1);
+    expect(h.playReports).toHaveLength(2);
+  });
+
   it("实时切歌无需等待轮询，慢快照不能覆盖新指令", async () => {
     const h = await setup();
     const slow = Promise.withResolvers<TogetherCallResult>();
@@ -1657,6 +1711,89 @@ describe("原版 NCM 和 SPlayer 间接入同一双人房", () => {
   const invite = { roomId: ROOM, inviterId: FRIEND };
   const existing = { ...makeRoom([FRIEND, ME]), creatorId: FRIEND, chatRoomId: "chat" };
   const status = ok({ inRoom: true, room: existing });
+  const lost = { outcome: "unknown", error: "network" } as const;
+
+  it("建房回包、首次查房和首次读队列连续丢失，恢复时只提交一次本机队列", async () => {
+    const h = createHarness();
+    vi.mocked(h.api.createRoom).mockResolvedValue(lost);
+    vi.mocked(h.api.getStatus)
+      .mockResolvedValueOnce(ok({ inRoom: false }))
+      .mockResolvedValueOnce(lost)
+      .mockResolvedValue(ok({ inRoom: true, room: makeRoom([ME]) }));
+    vi.mocked(h.api.getPlaylist).mockResolvedValueOnce(lost).mockResolvedValue(makeList([], []));
+    await h.controller.create();
+    await vi.advanceTimersByTimeAsync(4_200);
+    expect(h.controller.getView().state).toBe("active");
+    expect(h.api.createRoom).toHaveBeenCalledOnce();
+    expect(h.api.reportReplaceQueue).toHaveBeenCalledOnce();
+    expect(h.api.reportPlay).toHaveBeenCalledOnce();
+    expect(h.api.endRoom).not.toHaveBeenCalled();
+  });
+
+  it("未知建房响应后读到已有歌单，直接使用已读快照，不得用本机队列覆盖", async () => {
+    const h = createHarness();
+    vi.mocked(h.api.createRoom).mockResolvedValue(lost);
+    vi.mocked(h.api.getStatus)
+      .mockResolvedValueOnce(ok({ inRoom: false }))
+      .mockResolvedValue(ok({ inRoom: true, room: makeRoom([ME]) }));
+    vi.mocked(h.api.getPlaylist)
+      .mockResolvedValueOnce(makeList(["3", "1"], [{ userId: ME, version: 3 }]))
+      .mockResolvedValue(makeList([], []));
+    expect(await h.controller.create()).toBe(true);
+    expect(h.api.getPlaylist).toHaveBeenCalledOnce();
+    expect(h.getQueueIds()).toEqual(["3", "1"]);
+    expect(h.api.reportReplaceQueue).not.toHaveBeenCalled();
+    expect(h.api.reportPlay).not.toHaveBeenCalled();
+    expect(h.api.endRoom).not.toHaveBeenCalled();
+  });
+
+  it.each([existing, makeRoom(), { ...makeRoom([ME]), mainDevice: false }])(
+    "回包丢失时不初始化他人、双人或由其他设备控制的空房 %#",
+    async (room) => {
+      const h = createHarness();
+      vi.mocked(h.api.createRoom).mockResolvedValue(lost);
+      vi.mocked(h.api.getStatus)
+        .mockResolvedValueOnce(ok({ inRoom: false }))
+        .mockResolvedValue(ok({ inRoom: true, room }));
+      vi.mocked(h.api.getPlaylist).mockResolvedValue(makeList([], []));
+      expect(await h.controller.create()).toBe(false);
+      expect(h.api.reportReplaceQueue).not.toHaveBeenCalled();
+      expect(h.api.reportPlay).not.toHaveBeenCalled();
+      expect(h.api.endRoom).not.toHaveBeenCalled();
+    },
+  );
+
+  it("接受邀请回包和第一次查房同时丢失，重查后只发一次进度同步通知", async () => {
+    const h = createHarness();
+    vi.mocked(h.api.acceptInvitation).mockResolvedValue(lost);
+    vi.mocked(h.api.getStatus)
+      .mockResolvedValueOnce(ok({ inRoom: false }))
+      .mockResolvedValueOnce(lost)
+      .mockResolvedValue(status);
+    await h.controller.join(invite);
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(h.controller.getView().state).toBe("active");
+    expect(h.api.acceptInvitation).toHaveBeenCalledOnce();
+    expect(h.api.sendSyncNotice).toHaveBeenCalledOnce();
+    expect(h.api.endRoom).not.toHaveBeenCalled();
+  });
+
+  it("建房恢复期间切换账号不会把旧账号的待写队列发给新账号", async () => {
+    const h = createHarness();
+    vi.mocked(h.api.createRoom).mockResolvedValue(lost);
+    vi.mocked(h.api.getStatus)
+      .mockResolvedValueOnce(ok({ inRoom: false }))
+      .mockResolvedValueOnce(lost)
+      .mockResolvedValue(ok({ inRoom: true, room: makeRoom([ME]) }));
+    await h.controller.create();
+    h.setAccount(FRIEND);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(h.controller.getView().state).toBe("idle");
+    expect(h.api.getStatus).toHaveBeenCalledTimes(2);
+    expect(h.api.reportReplaceQueue).not.toHaveBeenCalled();
+    expect(h.api.endRoom).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])(
     "账号已在原版加入时从活动快照恢复，不重复接受邀请，可加入标记为 %s",
     async (joinable) => {

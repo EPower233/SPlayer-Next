@@ -1,4 +1,5 @@
 import { app, BrowserWindow } from "electron";
+import { APP_ID } from "@shared/constants/product";
 import { electronApp, optimizer } from "@electron-toolkit/utils";
 import {
   createMainWindow,
@@ -110,7 +111,7 @@ export const initApp = (): void => {
   registerCacheScheme();
   // 其他初始化
   app.whenReady().then(() => {
-    electronApp.setAppUserModelId("top.imsyy.splayer-next");
+    electronApp.setAppUserModelId(APP_ID);
     // 注册 cache:// 协议处理
     handleCacheProtocol();
     handleCacheProtocolOnPartition(MAIN_PARTITION);

@@ -351,7 +351,15 @@ onBeforeUnmount(() => {
                 >
                   <span v-if="creatorText" class="flex items-center gap-1 min-w-0">
                     <IconLucideUser class="shrink-0" />
-                    <span class="truncate">{{ creatorText }}</span>
+                    <RouterLink
+                      v-if="source === 'netease' && type === 'playlist' && collection?.creatorId"
+                      :to="{ name: 'user-profile', params: { uid: collection.creatorId } }"
+                      class="truncate text-on-surface-variant no-underline hover:text-primary"
+                      :title="t('community.viewProfile')"
+                    >
+                      {{ creatorText }}
+                    </RouterLink>
+                    <span v-else class="truncate">{{ creatorText }}</span>
                   </span>
                   <span class="flex items-center gap-1 shrink-0">
                     <IconLucideListMusic class="shrink-0" />

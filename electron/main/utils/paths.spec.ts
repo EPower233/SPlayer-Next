@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   exePath: "",
   defaultUserData: "",
   currentUserData: "",
+  sessionData: "",
 }));
 
 vi.mock("electron", () => ({
@@ -22,6 +23,7 @@ vi.mock("electron", () => ({
     },
     setPath: (name: string, value: string) => {
       if (name === "userData") state.currentUserData = value;
+      if (name === "sessionData") state.sessionData = value;
     },
   },
 }));
@@ -32,46 +34,57 @@ describe("便携模式路径解析", () => {
 
   beforeEach(() => {
     vi.resetModules();
-    delete process.env.SPLAYER_PORTABLE;
+    delete process.env.SPLAYER_NCM_PORTABLE;
     tempRoot = mkdtempSync(path.join(tmpdir(), "splayer-portable-"));
     state.isPackaged = true;
-    state.exePath = path.join(tempRoot, "SPlayer-Next.exe");
+    state.exePath = path.join(tempRoot, "SPlayer NCM.exe");
     state.defaultUserData = path.join(tempRoot, "AppData");
     state.currentUserData = state.defaultUserData;
+    state.sessionData = state.defaultUserData;
     Object.defineProperty(process, "platform", { value: "win32", configurable: true });
   });
 
   afterEach(() => {
     Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
-    delete process.env.SPLAYER_PORTABLE;
+    delete process.env.SPLAYER_NCM_PORTABLE;
     rmSync(tempRoot, { recursive: true, force: true });
   });
 
   it("无哨兵时不启用便携模式也不在 exe 同级创建 UserData", async () => {
     const mod = await import("./paths");
     expect(mod.isPortableMode).toBe(false);
-    expect(process.env.SPLAYER_PORTABLE).toBeUndefined();
+    expect(process.env.SPLAYER_NCM_PORTABLE).toBeUndefined();
     expect(state.currentUserData).toBe(state.defaultUserData);
-    expect(existsSync(path.join(tempRoot, "UserData"))).toBe(false);
+    expect(existsSync(path.join(tempRoot, "UserData-NCM"))).toBe(false);
   });
 
-  it("存在 .portable 哨兵时启用便携模式并创建 UserData 目录", async () => {
-    writeFileSync(path.join(tempRoot, ".portable"), "");
+  it("安装版忽略同目录下的原版便携数据", async () => {
+    mkdirSync(path.join(tempRoot, "UserData"));
     const mod = await import("./paths");
-    const expected = path.join(tempRoot, "UserData");
+    expect(mod.isPortableMode).toBe(false);
+    expect(state.currentUserData).toBe(state.defaultUserData);
+    expect(state.sessionData).toBe(state.defaultUserData);
+  });
+
+  it("存在 .portable 时使用自己的配置和浏览器存储目录", async () => {
+    writeFileSync(path.join(tempRoot, ".portable"), "");
+    mkdirSync(path.join(tempRoot, "UserData"));
+    const mod = await import("./paths");
+    const expected = path.join(tempRoot, "UserData-NCM");
     expect(mod.isPortableMode).toBe(true);
-    expect(process.env.SPLAYER_PORTABLE).toBe("1");
+    expect(process.env.SPLAYER_NCM_PORTABLE).toBe("1");
+    expect(state.sessionData).toBe(expected);
     expect(state.currentUserData).toBe(expected);
     expect(mod.dataRoot).toBe(path.join(expected, "app-data"));
     expect(existsSync(expected)).toBe(true);
   });
 
-  it("存在 UserData 目录时自动启用便携模式", async () => {
-    const expected = path.join(tempRoot, "UserData");
+  it("存在 UserData-NCM 目录时自动启用便携模式", async () => {
+    const expected = path.join(tempRoot, "UserData-NCM");
     mkdirSync(expected);
     const mod = await import("./paths");
     expect(mod.isPortableMode).toBe(true);
-    expect(process.env.SPLAYER_PORTABLE).toBe("1");
+    expect(process.env.SPLAYER_NCM_PORTABLE).toBe("1");
     expect(state.currentUserData).toBe(expected);
   });
 

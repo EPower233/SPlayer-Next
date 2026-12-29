@@ -3,6 +3,8 @@ defineOptions({ name: "SearchPage" });
 
 import type { PlaybackContext, Track } from "@shared/types/player";
 import { ALL_PLATFORMS, PLATFORM_SHORT_NAME, type Platform } from "@shared/types/platform";
+import { searchCommunityUsers, type CommunityUser } from "@/apis/user/community";
+import CommunityUserList from "@/components/list/CommunityUserList.vue";
 import type { CoverItem } from "@/types/artist";
 import {
   searchSongs,
@@ -24,9 +26,9 @@ const router = useRouter();
 const status = useStatusStore();
 const plugins = usePluginsStore();
 
-type TabKey = "songs" | "albums" | "artists" | "playlists" | "lyrics";
+type TabKey = "songs" | "albums" | "artists" | "playlists" | "lyrics" | "users";
 
-const TAB_KEYS: readonly TabKey[] = ["songs", "albums", "artists", "playlists", "lyrics"];
+const TAB_KEYS: readonly TabKey[] = ["songs", "albums", "artists", "playlists", "lyrics", "users"];
 
 const PAGE_SIZE = 50;
 
@@ -42,7 +44,10 @@ const tabs = computed(() => [
   { key: "artists", label: t("search.tabs.artists") },
   { key: "playlists", label: t("search.tabs.playlists") },
   ...(status.searchPlatform === "netease" && !isPluginTab.value
-    ? [{ key: "lyrics", label: t("search.tabs.lyrics") }]
+    ? [
+        { key: "lyrics", label: t("search.tabs.lyrics") },
+        { key: "users", label: t("community.users") },
+      ]
     : []),
 ]);
 
@@ -140,8 +145,11 @@ const states = {
   artists: shallowReactive(createState<CoverItem>()),
   playlists: shallowReactive(createState<CoverItem>()),
   lyrics: shallowReactive(createState<LyricSearchItem>()),
+  users: shallowReactive(createState<CommunityUser>()),
 };
 let searchGeneration = 0;
+let userOffset = 0;
+const userPageFailed = ref(false);
 
 const error = ref("");
 
@@ -162,7 +170,10 @@ const fetchers = {
 const fetchTab = async (tab: TabKey, append: boolean): Promise<void> => {
   if (!keyword.value) return;
   const state = states[tab];
-  if (tab === "lyrics" && (isPluginTab.value || status.searchPlatform !== "netease")) {
+  if (
+    (tab === "lyrics" || tab === "users") &&
+    (isPluginTab.value || status.searchPlatform !== "netease")
+  ) {
     state.loaded = true;
     error.value = "";
     return;
@@ -189,6 +200,22 @@ const fetchTab = async (tab: TabKey, append: boolean): Promise<void> => {
     const offset = append ? state.items.length : 0;
     const page = append ? state.page + 1 : 1;
     const selection = isPluginTab.value ? pluginSelection.value : null;
+    if (tab === "users") {
+      userPageFailed.value = false;
+      const result = await searchCommunityUsers(keyword.value, append ? userOffset : 0, PAGE_SIZE);
+      if (generation !== searchGeneration) return;
+      const users = states.users;
+      const existing = append ? users.items : [];
+      const ids = new Set(existing.map((item) => item.id));
+      const next = result.items.filter((item) => !ids.has(item.id));
+      users.items = [...existing, ...next];
+      userOffset = result.nextOffset;
+      users.total = result.total;
+      users.page = page;
+      users.hasMore = result.hasMore && next.length > 0;
+      users.loaded = true;
+      return;
+    }
     const result = selection
       ? await window.api.plugins.search({
           ...selection,
@@ -211,6 +238,10 @@ const fetchTab = async (tab: TabKey, append: boolean): Promise<void> => {
     state.loaded = true;
   } catch (err) {
     if (generation !== searchGeneration) return;
+    if (tab === "users" && append) {
+      userPageFailed.value = true;
+      return;
+    }
     if (activeTab.value === tab) {
       error.value = err instanceof Error ? err.message : String(err);
     }
@@ -227,6 +258,8 @@ const fetchTab = async (tab: TabKey, append: boolean): Promise<void> => {
  */
 const resetStates = (): void => {
   searchGeneration++;
+  userOffset = 0;
+  userPageFailed.value = false;
   (Object.keys(states) as TabKey[]).forEach((tab) => {
     states[tab].items = [];
     states[tab].total = 0;
@@ -252,7 +285,8 @@ const syncFromRoute = (): void => {
       ? (route.query.tab as TabKey)
       : "songs";
   const tab: TabKey =
-    rawTab === "lyrics" && (isPluginTab.value || status.searchPlatform !== "netease")
+    (rawTab === "lyrics" || rawTab === "users") &&
+    (isPluginTab.value || status.searchPlatform !== "netease")
       ? "songs"
       : rawTab;
 
@@ -531,6 +565,14 @@ const queueLyricTrack = (track: Track): void => {
           (item) => navigateToPlaylist(item.id, { source: status.searchPlatform, name: item.title })
         "
         @reach-bottom="onReachBottom('playlists')"
+      />
+      <CommunityUserList
+        v-else-if="activeTab === 'users'"
+        :items="states.users.items"
+        :has-more="states.users.hasMore"
+        :loading-more="states.users.loadingMore"
+        :more-failed="userPageFailed"
+        @reach-bottom="onReachBottom('users')"
       />
       <SVirtualList
         v-else

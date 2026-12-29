@@ -95,6 +95,11 @@ const parseArgs = () => {
 const napiArgs = ["--no-const-enum"];
 const options = parseArgs();
 
+// macOS 裁剪全部符号可能导致 LINKEDIT 字符串表未对齐，签名通过后 dyld 仍会拒绝加载。
+if (process.platform === "darwin" && !options.isDev) {
+  process.env.CARGO_PROFILE_RELEASE_STRIP ??= "none";
+}
+
 if (!options.isDev) napiArgs.push("--release");
 if (options.passing) napiArgs.push(...options.passing);
 
@@ -123,6 +128,22 @@ for (const mod of modules) {
   if (result.status !== 0) {
     console.error("[BuildNative] 模块构建失败，进程异常退出", result.status);
     process.exit(result.status ?? 1);
+  }
+
+  // 只检查本机构建，透传 NAPI 参数或指定其他目标时文件名、架构都可能不同
+  if (
+    process.platform === "darwin" &&
+    !options.passing?.length &&
+    !process.env.CARGO_BUILD_TARGET
+  ) {
+    const binary = path.resolve(cwd, `${mod.name}.node`);
+    const check = spawnSync(process.execPath, ["-e", "require(process.argv[1])", binary], {
+      stdio: "inherit",
+    });
+    if (check.status !== 0) {
+      console.error(`[BuildNative] 无法加载 ${binary}`);
+      process.exit(1);
+    }
   }
 }
 

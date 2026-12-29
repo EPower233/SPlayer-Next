@@ -38,9 +38,12 @@ export const useSearchResults = (keyword: Ref<string>, close: () => void) => {
   const recentTracks = shallowRef<Track[]>([]);
   const repeatTracks = shallowRef<Track[]>([]);
 
+  /** 丢弃改词或切换到用户主页入口后到达的旧建议 */
   const loadSuggest = useDebounceFn(async (word: string) => {
+    if (word !== keyword.value) return;
     try {
-      suggest.value = await getSearchSuggest(word);
+      const result = await getSearchSuggest(word);
+      if (word === keyword.value) suggest.value = result;
     } catch (err) {
       console.warn("[NavSearch] suggest failed:", err);
     }

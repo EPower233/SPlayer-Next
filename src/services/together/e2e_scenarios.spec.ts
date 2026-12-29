@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepeatMode, ShuffleMode, Track } from "@shared/types/player";
 import type {
+  TogetherPush,
   TogetherPlayMode,
   TogetherPlaylist,
   TogetherReportedPlay,
@@ -67,6 +68,7 @@ class MockTogetherServer {
 
     const roomObj = (): TogetherRoom => ({
       id: ROOM,
+      chatRoomId: "chat_live_sim_01",
       creatorId: this.creatorId,
       members: this.members.map((u) => ({ userId: u, nickname: `User ${u}`, avatarUrl: "" })),
     });
@@ -772,6 +774,94 @@ describe("写入确认与并发操作", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it.each(["同时拖动", "反向切歌", "拖动和暂停"])(
+    "%s时两端都遵循服务端最后确认的操作",
+    async (scenario) => {
+      const server = new MockTogetherServer();
+      const me = createClient(
+        server,
+        ME,
+        ["10", "20", "30"].map((id) => makeTrack(id)),
+      );
+      const mate = createClient(server, CLASSMATE, []);
+      let pushMe!: (e: TogetherPush) => void;
+      let pushMate!: (e: TogetherPush) => void;
+      me.api.subscribe = (_, cb) => {
+        pushMe = cb;
+        return vi.fn();
+      };
+      mate.api.subscribe = (_, cb) => {
+        pushMate = cb;
+        return vi.fn();
+      };
+      expect(await me.ctrl.create()).toBe(true);
+      expect(await mate.ctrl.join({ roomId: ROOM, inviterId: ME })).toBe(true);
+      if (scenario === "反向切歌") me.userSelectIndex(1);
+      else me.userSeek(13_000);
+      await vi.advanceTimersByTimeAsync(35);
+      if (scenario === "反向切歌") mate.userSelectIndex(2);
+      else if (scenario === "拖动和暂停") mate.userPause();
+      else mate.userSeek(53_000);
+      await vi.advanceTimersByTimeAsync(170);
+      const first = server.lastPlay!;
+      await vi.advanceTimersByTimeAsync(40);
+      const last = server.lastPlay!;
+      expect(first.userId).toBe(ME);
+      expect(last.userId).toBe(CLASSMATE);
+      pushMate({ kind: "play", play: first });
+      pushMe({ kind: "play", play: last });
+      await vi.advanceTimersByTimeAsync(35);
+      pushMate({ kind: "play", play: last });
+      await vi.advanceTimersByTimeAsync(300);
+      for (const client of [me, mate]) {
+        expect(client.getCurrentSongId()).toBe(last.target);
+        expect(client.isPlaying()).toBe(last.status === "PLAY");
+        expect(client.getPositionMs()).toBe(last.progressMs);
+      }
+      await vi.advanceTimersByTimeAsync(4100);
+      expect(me.api.reportPlay).toHaveBeenCalledTimes(2);
+      expect(mate.api.reportPlay).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("建房回包丢失后只初始化本人刚创建的空房，不二次建房", async () => {
+    const server = new MockTogetherServer();
+    const me = createClient(server, ME, [makeTrack("10"), makeTrack("20")], 1);
+    const create = vi.mocked(me.api.createRoom);
+    const send = create.getMockImplementation()!;
+    create.mockImplementationOnce(async () => {
+      await send();
+      return networkError;
+    });
+    expect(await me.ctrl.create()).toBe(true);
+    expect(me.ctrl.getView().state).toBe("active");
+    expect(create).toHaveBeenCalledOnce();
+    expect(me.api.reportReplaceQueue).toHaveBeenCalledOnce();
+    expect(me.api.reportPlay).toHaveBeenCalledOnce();
+    expect(server.lastPlay?.target).toBe("20");
+    expect(me.api.endRoom).not.toHaveBeenCalled();
+  });
+
+  it("已接受邀请后首次歌单读取超时，重查同房后接入，不重复接受", async () => {
+    const server = new MockTogetherServer();
+    const me = createClient(server, ME, [makeTrack("10"), makeTrack("20")], 1);
+    const mate = createClient(server, CLASSMATE, []);
+    expect(await me.ctrl.create()).toBe(true);
+    vi.mocked(mate.api.getPlaylist).mockResolvedValueOnce(networkError);
+    await mate.ctrl.join({ roomId: ROOM, inviterId: ME });
+    expect(mate.onSavedRoomChange).toHaveBeenLastCalledWith({
+      roomId: ROOM,
+      accountId: CLASSMATE,
+      joining: true,
+    });
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(mate.ctrl.getView().state).toBe("active");
+    expect(mate.getCurrentSongId()).toBe("20");
+    expect(mate.api.acceptInvitation).toHaveBeenCalledOnce();
+    expect(mate.api.sendSyncNotice).toHaveBeenCalledOnce();
+    expect(mate.api.endRoom).not.toHaveBeenCalled();
   });
 
   it("建房首份队列已送达但回包丢失时，读回确认后继续建房", async () => {

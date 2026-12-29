@@ -75,6 +75,16 @@ const lastSyncLabel = computed(() => {
         {{ t("relay.pausedDuringTogether") }}
       </div>
 
+      <SCard size="small" class="flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <div class="text-sm font-medium text-on-surface">{{ t("relay.autoContinueTitle") }}</div>
+          <div class="mt-0.5 text-xs text-on-surface-variant">
+            {{ t("relay.autoContinueDesc") }}
+          </div>
+        </div>
+        <SSwitch v-model="relay.autoContinueEnabled" :aria-label="t('relay.autoContinueTitle')" />
+      </SCard>
+
       <!-- 自动上报开关 -->
       <SCard size="small" class="flex items-center justify-between gap-3">
         <div class="min-w-0">
@@ -86,7 +96,7 @@ const lastSyncLabel = computed(() => {
             {{ t("relay.lastSynced", { time: lastSyncLabel }) }}
           </div>
         </div>
-        <SSwitch v-model="relay.autoSubmitEnabled" />
+        <SSwitch v-model="relay.autoSubmitEnabled" :aria-label="t('relay.autoSubmitTitle')" />
       </SCard>
 
       <!-- 快速操作 -->

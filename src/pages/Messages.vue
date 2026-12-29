@@ -283,7 +283,11 @@ const onCardAction = async (card: PrivateMessageCard): Promise<void> => {
           <div
             class="flex items-center justify-between gap-3 px-4 py-3 border-0 border-b border-solid border-outline-variant/30 shrink-0"
           >
-            <div class="flex items-center gap-2.5 min-w-0">
+            <RouterLink
+              :to="{ name: 'user-profile', params: { uid: dm.selectedPeerId } }"
+              class="flex items-center gap-2.5 min-w-0 no-underline hover:opacity-80"
+              :title="t('community.viewProfile')"
+            >
               <SImg
                 v-if="dm.selectedConversation?.avatarUrl"
                 :src="dm.selectedConversation.avatarUrl"
@@ -293,7 +297,7 @@ const onCardAction = async (card: PrivateMessageCard): Promise<void> => {
               <span class="text-sm font-medium text-on-surface truncate">
                 {{ dm.selectedConversation?.nickname || dm.selectedPeerId }}
               </span>
-            </div>
+            </RouterLink>
             <div class="flex items-center gap-2 shrink-0">
               <SButton
                 v-if="together.isActive"

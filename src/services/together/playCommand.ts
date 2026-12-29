@@ -73,16 +73,25 @@ export const needsFullSnapshotForPlay = (
 /** 保留本房间最近发出的播放指令，用于识别延迟回显并区分同账号其他设备的操作 */
 export class TogetherPlayTracker {
   private readonly recent: TogetherPlayPayload[] = [];
+  /** 本机最后一次操作被另一条指令覆盖后，仍可能由更高的服务端序号胜出 */
+  private displaced?: TogetherPlayPayload;
 
   /** 切换房间或结束会话时清空历史记录 */
   public clear(): void {
     this.recent.length = 0;
+    this.displaced = undefined;
   }
 
   /** 记录本端实际发出的播放指令 */
   public record(command: TogetherPlayPayload): void {
+    this.displaced = undefined;
     this.recent.push(command);
     if (this.recent.length > RECENT_PLAY_LIMIT) this.recent.shift();
+  }
+
+  /** 开始执行别的操作后，本机最新指令的回显需要重新应用，较早的回显仍应忽略 */
+  public onRemotePlay(): void {
+    this.displaced = this.recent.at(-1);
   }
 
   /** 同一序号、动作和目标可能来自本机，进度归一化时仍需防止重复执行 */
@@ -110,9 +119,11 @@ export class TogetherPlayTracker {
     );
   }
 
-  /** 判断指令是否匹配本端近期已发出的某条操作 */
+  /** 仅过滤不需要重新应用的本端回显 */
   public isRecentEcho(play: TogetherReportedPlay, me: string, serverSeq: number): boolean {
-    return this.recent.some((sent) => this.matchesEcho(play, me, serverSeq, sent));
+    return this.recent.some(
+      (sent) => sent !== this.displaced && this.matchesEcho(play, me, serverSeq, sent),
+    );
   }
 
   /** 原版推送只在外层带用户编号时，无法确定发送者，疑似本机回显时交由轮询核实 */

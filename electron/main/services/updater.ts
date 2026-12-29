@@ -1,16 +1,17 @@
 import electronUpdater, { CancellationToken, type UpdateInfo } from "electron-updater";
 import { app, shell } from "electron";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { sendToMain } from "@main/utils/broadcast";
 import { store } from "@main/store";
 import { isDev, isMac, isPortable, isAppX } from "@main/utils/config";
 import { updaterLog } from "@main/utils/logger";
 import type { UpdateEvent, UpdateMeta, UpdateMode, UpdateState } from "@shared/types/update";
 import { UPDATE_CHANNELS, type UpdateChannel } from "@shared/types/settings";
+import { PROJECT_URL, RELEASE_REPO } from "@shared/constants/product";
 
 const { autoUpdater } = electronUpdater;
-const RELEASES_URL = "https://github.com/SPlayer-Dev/SPlayer-Next/releases";
+const RELEASES_URL = `${PROJECT_URL}/releases`;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 /** 根据实际安装形式决定能力，解压版和开发环境只允许检查 */
@@ -87,7 +88,7 @@ const applyChannel = (): void => {
   autoUpdater.setFeedURL(
     state.channel === "nightly"
       ? { provider: "generic", url: `${RELEASES_URL}/download/nightly` }
-      : { provider: "github", owner: "SPlayer-Dev", repo: "SPlayer-Next" },
+      : { provider: "github", ...RELEASE_REPO },
   );
 };
 
@@ -132,7 +133,13 @@ const runCheck = (manual: boolean): void => {
       const result = await autoUpdater.checkForUpdates();
       if (disposed || current.generation !== generation) return;
       if (!result) throw new Error("当前安装形式无法检查更新");
-      if (result.isUpdateAvailable) {
+      // fork 的旧发布包含 SPlayer-Next，更新器只允许整份清单均属于 NCM 版
+      const files = result.updateInfo.files;
+      if (
+        result.isUpdateAvailable &&
+        files?.length &&
+        files.every(({ url }) => /^splayer-ncm-\d/i.test(basename(url.split(/[?#]/, 1)[0])))
+      ) {
         publish(
           { phase: "available", meta: toMeta(result.updateInfo) },
           "available",

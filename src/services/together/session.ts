@@ -105,6 +105,8 @@ export class TogetherSessionController {
   private state: TogetherState = "idle";
   private joining = false;
   private resuming = false;
+  /** 创建回包丢失时只核对新房，不能给切房前的旧房初始化队列 */
+  private unconfirmedCreate: { previousRoomId?: string } | null = null;
   private generation = 0;
   /** 本地编辑立即让在途的旧轮询和曲目解析失效 */
   private queueRevision = 0;
@@ -154,6 +156,8 @@ export class TogetherSessionController {
   private local: TogetherLocalSnapshot;
   private pendingOut: Omit<TogetherPlayPayload, "clientSeq"> | null = null;
   private sendingPlay = false;
+  /** 写请求不返回服务端序号，收到本机回显或读到新快照前无法判断交叉推送的先后 */
+  private awaitingPlayOrder: number | null = null;
   /** 写入结果未知时，等下一次有效轮询确认后再决定是否补发 */
   private unconfirmedPlay: { command: TogetherPlayPayload; retriesLeft: number } | null = null;
 
@@ -343,6 +347,12 @@ export class TogetherSessionController {
 
     const created = await this.api.createRoom();
     if (!this.isCurrent(gen, "starting")) return false;
+    if (created.outcome === "unknown") {
+      this.unconfirmedCreate = { previousRoomId: status.room?.id };
+      this.resuming = true;
+      this.emitChange();
+      return this.tryResume(gen, 2);
+    }
     if (created.outcome !== "acknowledged" || !created.room) {
       this.hint = created.hint ?? "";
       this.end(created.outcome === "rejected" ? "rejected" : "failed", false);
@@ -356,9 +366,14 @@ export class TogetherSessionController {
       this.emitChange();
       return this.tryResume(gen, 2);
     }
-    this.creatorId = created.room.creatorId ?? this.me;
-    this.members = created.room.members;
-    this.chatRoomId = created.room.chatRoomId ?? "";
+    return this.initializeRoom(created.room, gen);
+  }
+
+  /** 仅为确认由本账号新建且尚未同步过的房间提交初始队列和播放位置 */
+  private async initializeRoom(room: TogetherRoom, gen: number): Promise<boolean> {
+    this.creatorId = room.creatorId ?? this.me;
+    this.members = room.members;
+    this.chatRoomId = room.chatRoomId ?? "";
 
     const rawQueue = this.player.getQueueSnapshot();
     const summary = summarizeTogetherTracks(rawQueue.tracks);
@@ -551,7 +566,12 @@ export class TogetherSessionController {
         // 接受请求可能已生效，仅用只读状态核对，不重复写入
         const latest = await this.api.getStatus();
         if (!this.isCurrent(gen, "starting")) return false;
-        if (this.isCurrentRoom(latest)) return this.restoreRoom(latest.room, gen, 2);
+        this.resuming = accepted.resultType === "ALREADY_IN_ROOM";
+        if (this.isCurrentRoom(latest)) return this.restoreRoom(latest.room, gen, 2, this.resuming);
+        if (latest.outcome === "unknown") {
+          this.handleStartFailure(latest, gen, 2);
+          return false;
+        }
       }
       this.hint = accepted.hint ?? "";
       this.end(accepted.outcome === "rejected" ? "rejected" : "failed", false);
@@ -562,10 +582,7 @@ export class TogetherSessionController {
       this.end("not_joinable", false);
       return false;
     }
-    this.creatorId = accepted.room.creatorId ?? this.inviterId;
-    this.members = accepted.room.members;
-    this.chatRoomId = accepted.room.chatRoomId ?? "";
-    return this.readRoom(gen);
+    return this.restoreRoom(accepted.room, gen, 2, false);
   }
 
   /** 应用重启后恢复之前所在的房间（无需再次 accept） */
@@ -598,11 +615,13 @@ export class TogetherSessionController {
       this.handleStartFailure(status, gen, retries);
       return false;
     }
+    // 创建回包丢失时尚无房号。首次确认后锁定该房间，后续重试不可跟到别的房间
+    if (this.unconfirmedCreate && !this.roomId) this.roomId = status.room?.id ?? "";
     if (!this.isCurrentRoom(status)) {
-      this.end("room_ended", false);
+      this.end(this.unconfirmedCreate ? "failed" : "room_ended", false);
       return false;
     }
-    return this.restoreRoom(status.room, gen, retries);
+    return this.restoreRoom(status.room, gen, retries, this.resuming);
   }
 
   /** 只接管服务端确认本账号正在参与的同一个房间 */
@@ -620,10 +639,15 @@ export class TogetherSessionController {
     );
   }
 
-  /** 恢复原版或本机已有会话，读取服务端曲序，不重发入房和建单命令 */
-  private async restoreRoom(room: TogetherRoom, gen: number, retries: number): Promise<boolean> {
-    this.resuming = true;
-    if (room.creatorId) this.joining = room.creatorId !== this.me;
+  /** 确认入房后先保存恢复记录。新接受的邀请在重试成功时仍需通知对方补报进度 */
+  private async restoreRoom(
+    room: TogetherRoom,
+    gen: number,
+    retries: number,
+    resuming = true,
+  ): Promise<boolean> {
+    this.resuming = resuming;
+    if (resuming && room.creatorId) this.joining = room.creatorId !== this.me;
     this.creatorId = room.creatorId ?? (this.joining ? this.inviterId : this.me);
     this.members = room.members;
     this.chatRoomId = room.chatRoomId ?? "";
@@ -633,7 +657,7 @@ export class TogetherSessionController {
       accountId: this.me,
       joining: this.joining,
     });
-    return this.readRoom(gen, retries);
+    return this.readRoom(room, gen, retries);
   }
 
   /** 仅停下 SPlayer，先解除同步再暂停，避免把暂停或退出命令发给原版 */
@@ -936,6 +960,7 @@ export class TogetherSessionController {
           continue;
         }
         if (this.playTracker.isRecentEcho(play, this.me, this.serverSeq)) {
+          if (play.clientSeq === this.awaitingPlayOrder) this.awaitingPlayOrder = null;
           if (
             this.unconfirmedPlay &&
             this.playTracker.matchesEcho(
@@ -966,6 +991,13 @@ export class TogetherSessionController {
         ) {
           this.wakePoll();
           continue;
+        }
+        if (this.awaitingPlayOrder !== null) {
+          // 只在操作交叉时核对一次。快照失败时仍让保留的推送生效
+          this.awaitingPlayOrder = null;
+          this.pendingPush = play;
+          this.wakePoll();
+          break;
         }
         this.pushRevision++;
         this.lastOk = this.clock();
@@ -1088,7 +1120,15 @@ export class TogetherSessionController {
           this.serverSeq,
           this.unconfirmedPlay.command,
         );
-      if (reported && !remotePlay) this.serverSeq = Math.max(this.serverSeq, reported.serverSeq);
+      if (reported && reported.serverSeq > this.serverSeq) {
+        if (
+          remotePlay ||
+          (reported.userId === this.me && reported.clientSeq === this.awaitingPlayOrder)
+        ) {
+          this.awaitingPlayOrder = null;
+        }
+        if (!remotePlay) this.serverSeq = reported.serverSeq;
+      }
       if (remotePlay || confirmed) {
         this.unconfirmedPlay = null;
         this.setConnected(true);
@@ -1226,14 +1266,16 @@ export class TogetherSessionController {
   /** 停止或切换会话时清空旧房间的全部待处理操作 */
   private resetPendingWork(): void {
     this.resetInFlight();
+    this.unconfirmedCreate = null;
+    this.awaitingPlayOrder = null;
     this.pendingOut = null;
     this.unconfirmedPlay = null;
     this.unconfirmedReplace = null;
   }
 
-  /** 恢复期间短暂读失败时有限重试，连接超时后保留恢复记录 */
+  /** 入房和恢复期间读取失败时有限重试，连接超时后保留恢复记录 */
   private handleStartFailure(result: TogetherCallResult, gen: number, retries: number): void {
-    if (this.resuming && result.outcome === "unknown") {
+    if (result.outcome === "unknown") {
       if (retries > 0) {
         this.resumeTimer = this.schedule(() => {
           this.resumeTimer = null;
@@ -1249,8 +1291,8 @@ export class TogetherSessionController {
     else this.end(result.outcome === "rejected" ? "rejected" : "failed", false);
   }
 
-  /** 加入或恢复时读取房间快照，读失败只处理本地状态 */
-  private async readRoom(gen: number, retries = 0): Promise<boolean> {
+  /** 首次读取用同一份快照区分新空房和已有队列，读取失败只重试查询 */
+  private async readRoom(room: TogetherRoom, gen: number, retries: number): Promise<boolean> {
     const r = await this.api.getPlaylist(this.roomId);
     if (!this.isCurrent(gen, "starting")) return false;
     if (r.outcome !== "acknowledged" || !r.playlist) {
@@ -1263,6 +1305,22 @@ export class TogetherSessionController {
       r.playlist.mode ?? "ORDER_LOOP",
     );
     if (order.length === 0) {
+      if (
+        this.unconfirmedCreate &&
+        room.id !== this.unconfirmedCreate.previousRoomId &&
+        room.creatorId === this.me &&
+        room.members.length === 1 &&
+        room.mainDevice !== false &&
+        r.playlist.displayChanged &&
+        !r.playlist.display.length &&
+        !r.playlist.random.length &&
+        !r.playlist.versions.length &&
+        !r.reportedPlay
+      ) {
+        this.unconfirmedCreate = null;
+        this.resuming = false;
+        return this.initializeRoom(room, gen);
+      }
       if (!r.playlist.displayChanged && !r.playlist.replace) {
         this.handleStartFailure({ outcome: "unknown", error: "invalid_response" }, gen, retries);
         return false;
@@ -1270,6 +1328,7 @@ export class TogetherSessionController {
       this.end("empty_room", false);
       return false;
     }
+    this.unconfirmedCreate = null;
     const accepted = await this.applyList(r.playlist, r.reportedPlay ?? null, gen);
     if (!accepted || !this.isCurrent(gen, "starting")) return false;
     if (r.reportedPlay) {
@@ -1608,8 +1667,9 @@ export class TogetherSessionController {
     return orderAfterPlaylistUpdate(list, this.display, this.random, this.mode);
   }
 
-  /** 播放器接收成功后才确认服务端序号，切歌临时失败仍允许用快照补救 */
+  /** 标记被覆盖的本机指令，播放器接收成功后才确认服务端序号 */
   private async applyRemotePlay(command: TogetherReportedPlay, gen: number): Promise<boolean> {
+    this.playTracker.onRemotePlay();
     try {
       if ((await this.applyPlay(command, false, gen)) && this.isCurrent(gen, "active")) {
         this.serverSeq = Math.max(this.serverSeq, command.serverSeq);
@@ -1812,6 +1872,7 @@ export class TogetherSessionController {
       clientSeq: this.clientSeq++,
     };
     this.sendingPlay = true;
+    this.awaitingPlayOrder = command.clientSeq;
     this.unconfirmedPlay = { command, retriesLeft };
     try {
       const result = await this.reportPlay(command);

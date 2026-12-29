@@ -85,6 +85,18 @@ export const handleEvent = async (event: PlayerEvent): Promise<void> => {
     case "status":
       // 歌曲加载中或 loading 事件不更新 UI，保持当前封面/进度/播放状态平滑过渡
       if (event.data.state === "loading" || status.trackLoading) break;
+      // 原生曲尾和重播分两次通知，不能把中间的停止误报给一起听好友。
+      if (
+        event.terminal &&
+        event.data.isFinished &&
+        status.isPlaying &&
+        status.repeatMode === "one" &&
+        !status.fmMode &&
+        shouldContinuePlayback() &&
+        !autoClose.shouldStopAfterCurrentTrack() &&
+        useMediaStore().track
+      )
+        break;
       /** 失败路径已置为空闲时，迟到的停止通知不能取消待执行的自动跳曲 */
       if (
         !event.terminal &&

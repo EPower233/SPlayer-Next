@@ -48,7 +48,7 @@ impl CaptureBackend for LinuxBackend {
     fn run(&self, sink: &mut CaptureSink) -> Result<(), BackendError> {
         let mut mainloop = Mainloop::new()
             .ok_or_else(|| BackendError::CaptureFailed("创建事件循环失败".into()))?;
-        let mut context = Context::new(&mainloop, "splayer-audio-capture")
+        let mut context = Context::new(&mainloop, "splayer-ncm-audio-capture")
             .ok_or_else(|| BackendError::CaptureFailed("创建连接上下文失败".into()))?;
         context
             .connect(None, ContextFlagSet::NOFLAGS, None)
@@ -65,7 +65,7 @@ impl CaptureBackend for LinuxBackend {
             rate: TARGET_SAMPLE_RATE,
             channels: 1,
         };
-        let mut stream = Stream::new(&mut context, "splayer-recognition", &spec, None)
+        let mut stream = Stream::new(&mut context, "splayer-ncm-recognition", &spec, None)
             .ok_or_else(|| BackendError::CaptureFailed("创建采集流失败".into()))?;
         let attr = BufferAttr {
             maxlength: u32::MAX,

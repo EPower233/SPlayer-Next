@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import type { Track } from "@shared/types/player";
 
@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   togetherActive: false,
   multiTogetherActive: false,
   isLoggedIn: true,
+  isPlaying: true,
+  autoPlay: false,
   track: null as Track | null,
 }));
 
@@ -37,7 +39,7 @@ vi.mock("@/apis/song/netease", () => ({
 
 vi.mock("@/stores/user", () => ({
   useUserStore: () => ({
-    isLoggedIn: mocks.isLoggedIn,
+    isLoggedIn: mocks.isLoggedIn && userId.value !== null,
     profile: userId.value != null ? { userId: userId.value } : null,
   }),
 }));
@@ -56,8 +58,17 @@ vi.mock("@/stores/status", () => ({
     repeatMode: "list",
     shuffleMode: "off",
     fmMode: false,
-    isPlaying: true,
+    get isPlaying() {
+      return mocks.isPlaying;
+    },
+    get state() {
+      return mocks.isPlaying ? "playing" : "paused";
+    },
   }),
+}));
+
+vi.mock("@/stores/settings", () => ({
+  useSettingsStore: () => ({ system: { player: { autoPlay: mocks.autoPlay } } }),
 }));
 
 vi.mock("@/stores/media", () => ({
@@ -97,6 +108,8 @@ const makeTrack = (id: string, source: Track["source"] = "netease"): Track => ({
 });
 
 describe("cross-device playback relay", () => {
+  afterEach(() => vi.useRealTimers());
+
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
@@ -104,8 +117,149 @@ describe("cross-device playback relay", () => {
     mocks.multiTogetherActive = false;
     multiBusy.value = false;
     mocks.isLoggedIn = true;
+    mocks.isPlaying = true;
+    mocks.autoPlay = false;
     userId.value = 10001;
     mocks.track = makeTrack("1001");
+  });
+
+  const cloud = {
+    data: {
+      resources: [{ id: "1002", type: "SONG" }],
+      currentPlayState: { resourceId: "1002", resourceType: "SONG", progress: 32_500 },
+    },
+  };
+
+  it.each([true, false])("自动接回云端进度并遵守启动播放开关 %s，默认不上报", async (autoPlay) => {
+    const store = useRelayStore();
+    mocks.isPlaying = false;
+    mocks.autoPlay = autoPlay;
+    mocks.relay_play_pull.mockResolvedValueOnce(cloud);
+    mocks.songsByIds.mockResolvedValueOnce([makeTrack("1002")]);
+    mocks.playFrom.mockImplementationOnce(async (tracks: Track[]) => {
+      mocks.track = tracks[0];
+      mocks.isPlaying = autoPlay;
+    });
+    expect(store.autoContinueEnabled).toBe(true);
+    expect(await store.autoContinue()).toBe(true);
+    expect(mocks.playFrom).toHaveBeenCalledExactlyOnceWith(expect.any(Array), {
+      startIndex: 0,
+      startPosition: 32_500,
+      autoPlay,
+    });
+    expect(mocks.relay_songlist_submit).not.toHaveBeenCalled();
+    expect(mocks.relay_play_state_submit).not.toHaveBeenCalled();
+  });
+
+  it("运行中退出再登录只自动接回一次，移除监听后不再触发", async () => {
+    vi.useFakeTimers();
+    const store = useRelayStore();
+    mocks.isPlaying = false;
+    mocks.relay_play_pull.mockResolvedValueOnce(cloud);
+    mocks.songsByIds.mockResolvedValueOnce([makeTrack("1002")]);
+    mocks.playFrom.mockImplementationOnce(async (tracks: Track[]) => {
+      mocks.track = tracks[0];
+    });
+    store.install();
+    try {
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mocks.relay_play_pull).not.toHaveBeenCalled();
+      userId.value = null;
+      await nextTick();
+      userId.value = 10001;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mocks.relay_play_pull).toHaveBeenCalledOnce();
+      expect(mocks.playFrom).toHaveBeenCalledExactlyOnceWith(expect.any(Array), {
+        startIndex: 0,
+        startPosition: 32_500,
+        autoPlay: false,
+      });
+      expect(store.lastSyncedAt).not.toBeNull();
+      store.dispose();
+      userId.value = 20002;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mocks.relay_play_pull).toHaveBeenCalledOnce();
+    } finally {
+      store.dispose();
+      store.$dispose();
+    }
+  });
+
+  it("换号时先作废旧请求，再拉取新账号的进度，迟到的旧进度不覆盖新队列", async () => {
+    vi.useFakeTimers();
+    const store = useRelayStore();
+    const pending = Promise.withResolvers<unknown>();
+    mocks.isPlaying = false;
+    mocks.relay_play_pull.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(cloud);
+    mocks.songsByIds.mockResolvedValueOnce([makeTrack("1002")]);
+    mocks.playFrom.mockImplementationOnce(async (tracks: Track[]) => {
+      mocks.track = tracks[0];
+    });
+    store.install();
+    try {
+      const first = store.autoContinue();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(store.pulling).toBe(true);
+      userId.value = 20002;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mocks.relay_play_pull).toHaveBeenCalledTimes(2);
+      expect(store.pulling).toBe(false);
+      expect(store.lastSyncedAt).not.toBeNull();
+      pending.resolve({ data: { resources: [{ id: "1003", type: "SONG" }] } });
+      expect(await first).toBe(false);
+      expect(mocks.songsByIds).toHaveBeenCalledExactlyOnceWith(["1002"]);
+      expect(mocks.playFrom).toHaveBeenCalledOnce();
+      expect(mocks.track?.id).toBe("1002");
+    } finally {
+      store.dispose();
+      store.$dispose();
+    }
+  });
+
+  it("用户关闭自动续播、正在播放或处于任意一起听房间时均不拉取", async () => {
+    const store = useRelayStore();
+    expect(await store.autoContinue()).toBe(false);
+    mocks.isPlaying = false;
+    store.autoContinueEnabled = false;
+    expect(await store.autoContinue()).toBe(false);
+    store.autoContinueEnabled = true;
+    mocks.togetherActive = true;
+    expect(await store.autoContinue()).toBe(false);
+    mocks.togetherActive = false;
+    mocks.multiTogetherActive = true;
+    expect(await store.autoContinue()).toBe(false);
+    expect(mocks.relay_play_pull).not.toHaveBeenCalled();
+  });
+
+  it("等待续播时手动点歌，云端响应不覆盖新歌", async () => {
+    vi.useFakeTimers();
+    const store = useRelayStore();
+    mocks.isPlaying = false;
+    const deferred = Promise.withResolvers<unknown>();
+    mocks.relay_play_pull.mockReturnValueOnce(deferred.promise);
+    const pending = store.autoContinue();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(mocks.relay_play_pull).toHaveBeenCalledOnce();
+    mocks.track = makeTrack("1003");
+    deferred.resolve(cloud);
+    expect(await pending).toBe(false);
+    expect(mocks.playFrom).not.toHaveBeenCalled();
+    expect(store.pulling).toBe(false);
+  });
+
+  it("自动续播超时后解除等待，迟到的结果不能再次触发加载", async () => {
+    vi.useFakeTimers();
+    const store = useRelayStore();
+    mocks.isPlaying = false;
+    const deferred = Promise.withResolvers<unknown>();
+    mocks.relay_play_pull.mockReturnValueOnce(deferred.promise);
+    const pending = store.autoContinue();
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(await pending).toBe(false);
+    expect(store.pulling).toBe(false);
+    deferred.resolve(cloud);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.playFrom).not.toHaveBeenCalled();
   });
 
   it("窗口裁剪仅保留 NCM 数字 ID 曲目并遵守上限", () => {
@@ -182,10 +336,34 @@ describe("cross-device playback relay", () => {
     });
     mocks.songsByIds.mockResolvedValueOnce([makeTrack("1001"), makeTrack("1002")]);
 
+    mocks.playFrom.mockImplementationOnce(
+      async (tracks: Track[], { startIndex }: { startIndex: number }) => {
+        mocks.track = tracks[startIndex]!;
+      },
+    );
     const res = await store.pullAndContinue();
     expect(res).toEqual({ ok: true, trackCount: 2, currentTitle: "Track 1002" });
-    expect(mocks.playFrom).toHaveBeenCalledWith(expect.any(Array), { startIndex: 1 });
-    expect(mocks.seek).toHaveBeenCalledWith(32_500);
+    expect(mocks.playFrom).toHaveBeenCalledWith(expect.any(Array), {
+      startIndex: 1,
+      startPosition: 32_500,
+      autoPlay: true,
+    });
+    expect(mocks.seek).not.toHaveBeenCalled();
+  });
+
+  it("播放器未切到目标歌曲时不把接力报告为成功", async () => {
+    mocks.relay_play_pull.mockResolvedValueOnce({
+      data: {
+        resources: [{ id: "1002", type: "SONG" }],
+        currentPlayState: { resourceId: "1002", resourceType: "SONG", progress: 32500 },
+      },
+    });
+    mocks.songsByIds.mockResolvedValueOnce([makeTrack("1002")]);
+    expect(await useRelayStore().pullAndContinue()).toMatchObject({
+      ok: false,
+      error: "未能加载接力歌曲",
+    });
+    expect(mocks.playFrom).toHaveBeenCalledOnce();
   });
 
   it("接力拉取中途进入一起听或切换账号时取消续播且不覆盖队列", async () => {

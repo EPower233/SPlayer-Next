@@ -211,7 +211,7 @@ const registerNativeEvents = (inst: InstanceType<AudioEngineModule["AudioPlayer"
             duration: toDisplayDurationMs(toMs(inst.getDuration())),
             volume: inst.getVolume(),
             speed: inst.getSpeed(),
-            isFinished: false,
+            isFinished: event.type === "ended",
           },
         };
         sendToMain("player:event", statusEvent);

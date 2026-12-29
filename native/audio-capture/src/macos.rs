@@ -61,7 +61,7 @@ impl SystemTap {
                 &NSArray::new(),
             );
             description.setPrivate(true);
-            description.setName(ns_string!("SPlayer Music Recognition"));
+            description.setName(ns_string!("SPlayer NCM Music Recognition"));
             let mut tap = 0;
             coreaudio::Error::from_os_status(create(Some(&description), &mut tap))?;
             let mut result = Self {
@@ -84,7 +84,7 @@ impl SystemTap {
                     ns_string!("taps"),
                 ],
                 &[
-                    ns_string!("SPlayer Music Recognition"),
+                    ns_string!("SPlayer NCM Music Recognition"),
                     &device_uid,
                     &enabled,
                     &enabled,

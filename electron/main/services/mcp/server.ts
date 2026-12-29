@@ -23,7 +23,7 @@ const jsonContent = (value: unknown) => ({
  */
 const createServer = (): McpServer => {
   const server = new McpServer({
-    name: "splayer-next",
+    name: "splayer-ncm",
     version: appVersion,
   });
 
@@ -32,7 +32,7 @@ const createServer = (): McpServer => {
     {
       title: "获取播放状态",
       description:
-        "获取 SPlayer 当前播放状态、队列索引、进度、时长和音量。currentIndex 从 0 开始，无当前队列项时为 -1。时间单位为毫秒",
+        "获取 SPlayer NCM 当前播放状态、队列索引、进度、时长和音量。currentIndex 从 0 开始，无当前队列项时为 -1。时间单位为毫秒",
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
     () => jsonContent(playerControl.getStatus()),
@@ -245,7 +245,7 @@ const createServer = (): McpServer => {
     "now-playing",
     "splayer://now-playing",
     {
-      title: "SPlayer 当前播放",
+      title: "SPlayer NCM 当前播放",
       description: "不含完整歌词正文的当前歌曲与播放位置轻量快照",
       mimeType: "application/json",
     },
@@ -264,7 +264,7 @@ const createServer = (): McpServer => {
     "library-summary",
     "splayer://library/summary",
     {
-      title: "SPlayer 曲库摘要",
+      title: "SPlayer NCM 曲库摘要",
       description: "本地曲库的歌曲、专辑和艺术家数量",
       mimeType: "application/json",
     },

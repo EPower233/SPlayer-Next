@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import type { Artist } from "@shared/types/player";
 import { useStatusStore } from "@/stores/status";
+import { useTogetherStore } from "@/stores/together";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
+import LikedIcon from "@/components/player/LikedIcon.vue";
 import { useFavorite } from "@/composables/useFavorite";
 import { useTimeFormat } from "@/composables/useTimeFormat";
 import { useProgressLyric } from "@/composables/useProgressLyric";
@@ -24,6 +26,7 @@ import { setPlayerExpanded } from "@/services/playerTransition";
 const { t } = useI18n();
 const status = useStatusStore();
 const media = useMediaStore();
+const together = useTogetherStore();
 const settings = useSettingsStore();
 const fav = useFavorite();
 const { isPlaying, isLoading, position, duration, repeatMode, shuffleMode, heartMode, fmMode } =
@@ -124,8 +127,11 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
       >
         <template #icon>
           <SIconSwap :active="fav.isLiked(displayTrack)">
-            <template #on><IconSpAmStarFilled /></template>
-            <template #off><IconSpAmStar /></template>
+            <template #on><LikedIcon :track="displayTrack" :star="!together.isActive" /></template>
+            <template #off>
+              <IconMaterialSymbolsFavoriteOutlineRounded v-if="together.isActive" />
+              <IconSpAmStar v-else />
+            </template>
           </SIconSwap>
         </template>
       </SButton>

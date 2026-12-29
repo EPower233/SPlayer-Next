@@ -19,7 +19,7 @@ export const setOrpheusProtocolRegistered = (on: boolean): void => {
   if (on) {
     app.setAsDefaultProtocolClient(ORPHEUS_SCHEME);
     coreLog.info("[orpheus] 已注册 orpheus 协议处理程序");
-  } else {
+  } else if (app.isDefaultProtocolClient(ORPHEUS_SCHEME)) {
     app.removeAsDefaultProtocolClient(ORPHEUS_SCHEME);
     coreLog.info("[orpheus] 已取消 orpheus 协议处理程序");
   }

@@ -58,6 +58,7 @@ export type MultiSongOperateCode = 1 | 2 | 3 | 4 | 5 | 7;
 
 const DEFAULT_HEARTBEAT_SEC = 5;
 const DRIFT_SYNC_THRESHOLD_MS = 2800;
+const RESUME_SYNC_THRESHOLD_MS = 250;
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -85,6 +86,27 @@ const roomFailureMessage = (body: unknown, fallback: string): string => {
   return fallback;
 };
 
+/** 有些房间接口在请求成功后会单独拒绝业务操作 */
+const isRoomOperationRejected = (body: unknown): boolean => {
+  const raw = asRecord(body);
+  const data = asRecord(raw?.data) ?? raw;
+  return (
+    (raw?.code != null && Number(raw.code) !== 200) ||
+    data?.success === false ||
+    data?.result === false ||
+    data?.hintType === "MESSAGE_FILTER" ||
+    asRecord(data?.errorMsg)?.isFailure === true
+  );
+};
+
+/** 写入被拒绝时复用原有的退房与错误提示流程 */
+const confirmRoomOperation = (body: unknown): void => {
+  if (isRoomEndedError(body)) throw body;
+  if (isRoomOperationRejected(body)) {
+    throw new Error(roomFailureMessage(body, i18n.global.t("together.reason.rejected")));
+  }
+};
+
 /** 创建和加入共用业务确认，禁止把冲突房号当成新房号 */
 const confirmRoom = (body: unknown, mode: ExtendedTogetherMode, target?: string): string => {
   const raw = asRecord(body);
@@ -96,12 +118,7 @@ const confirmRoom = (body: unknown, mode: ExtendedTogetherMode, target?: string)
     data?.roomId ??
     asRecord(data?.roomInfo)?.roomId;
   const roomId = typeof id === "string" || typeof id === "number" ? String(id).trim() : "";
-  const rejected =
-    Number(raw?.code) !== 200 ||
-    data?.success === false ||
-    data?.hintType === "MESSAGE_FILTER" ||
-    asRecord(data?.errorMsg)?.isFailure === true;
-  if (!rejected) {
+  if (Number(raw?.code) === 200 && !isRoomOperationRejected(body)) {
     if (isValidTogetherRoomId(roomId) && (!target || target === roomId)) return roomId;
     if (target && mode === "multi" && data?.success === true && id == null) return target;
   }
@@ -248,6 +265,8 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
   let sessionToken = 0;
   let boundUserId: string | null = null;
   let followUniqueId: string | undefined;
+  let followPausedByHost = false;
+  let clockSampleAt: number | null = null;
   let lastSyncedSongId = "";
   let heartbeatCycleCount = 0;
   let multiRequestId = 0;
@@ -285,6 +304,8 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     sessionToken++;
     boundUserId = null;
     followUniqueId = undefined;
+    followPausedByHost = false;
+    clockSampleAt = null;
     stopTimers();
     state.value = "idle";
     mode.value = null;
@@ -317,13 +338,19 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     }
   });
 
-  /** 将服务端权威曲目和时钟对齐到本地播放器（本地暂停时不打扰） */
+  /** 上次心跳和恢复操作之间房间仍在播放，需要补上这段时间 */
+  const roomPosition = (): number => {
+    const elapsed = clockSampleAt === null ? 0 : Math.max(0, Date.now() - clockSampleAt);
+    const position = playedTimeMs.value + elapsed;
+    return songDurationMs.value > 0 ? Math.min(position, songDurationMs.value - 1) : position;
+  };
+
+  /** 对齐房间曲目与时钟，复用跟听已查到的曲目并保留听众主动暂停 */
   const syncLocalPlayerToServerClock = async (
     songId: string,
-    serverPlayedMs: number,
     token: number,
     expectedRoomId: string,
-    forcePlay = false,
+    { forcePlay = false, track }: { forcePlay?: boolean; track?: Track } = {},
   ): Promise<void> => {
     if (!songId || !/^\d+$/.test(songId)) return;
     const requestId = multiRequestId;
@@ -332,30 +359,34 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       isActiveSessionValid(token, expectedRoomId) &&
       requestId === multiRequestId &&
       revision === playbackRevision &&
-      !localMutedFollow.value;
+      !localMutedFollow.value &&
+      !followPausedByHost;
     if (!canSync()) return;
     const media = useMediaStore();
     const status = useStatusStore();
 
     const sameSong = media.track?.source === "netease" && media.track.id === songId;
     if (!sameSong || lastSyncedSongId !== songId) {
-      const tracks = await songsByIds([songId]);
+      const target = track ?? (await songsByIds([songId]))[0];
       if (!canSync()) return;
-      if (tracks.length === 0) return;
+      if (!target) return;
+      await player.playNow(target);
+      if (!canSync()) return;
       lastSyncedSongId = songId;
-      await player.playNow(tracks[0]);
-      if (!canSync()) return;
-      if (serverPlayedMs > 1200) {
-        await player.seek(serverPlayedMs);
+      const position = roomPosition();
+      if (position > RESUME_SYNC_THRESHOLD_MS) {
+        await player.seek(position);
       }
       return;
     }
 
     if (status.isPlaying || forcePlay) {
       const localPos = playback.getCurrentTime();
-      if (Math.abs(localPos - serverPlayedMs) > DRIFT_SYNC_THRESHOLD_MS) {
+      const position = roomPosition();
+      const threshold = forcePlay ? RESUME_SYNC_THRESHOLD_MS : DRIFT_SYNC_THRESHOLD_MS;
+      if (Math.abs(localPos - position) > threshold) {
         if (!canSync()) return;
-        await player.seek(serverPlayedMs);
+        await player.seek(position);
       }
       if (forcePlay && !status.isPlaying) {
         if (!canSync()) return;
@@ -443,10 +474,11 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     const played = Math.max(0, Number(playInfo.playedTime ?? data.playedTime ?? 0) || 0);
     const dur = Math.max(0, Number(playInfo.songDuration ?? current?.durationMs ?? 0) || 0);
     playedTimeMs.value = played;
+    clockSampleAt = Date.now();
     songDurationMs.value = dur;
 
     if (current) {
-      await syncLocalPlayerToServerClock(current.songId, played, token, expectedRoomId);
+      await syncLocalPlayerToServerClock(current.songId, token, expectedRoomId);
     }
     if (requestId !== multiRequestId || !isActiveSessionValid(token, expectedRoomId)) return 0;
 
@@ -515,7 +547,7 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     return applyFollowHeartbeat(body, token, targetRoomId);
   };
 
-  /** 应用一次跟听房心跳与歌单响应 */
+  /** 房主只上报播放器，听众按心跳中的明确播放状态跟随 */
   const applyFollowHeartbeat = async (
     body: unknown,
     token: number,
@@ -525,28 +557,60 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     const raw = asRecord(body);
     if (!raw) return DEFAULT_HEARTBEAT_SEC;
     const data = asRecord(raw.data) ?? raw;
+    const isHost = creatorId.value === boundUserId;
+    const resumeFromHost = followPausedByHost && data.playing === true;
+    if (!isHost && typeof data.playing === "boolean") {
+      followPausedByHost = !data.playing;
+      if (followPausedByHost && !localMutedFollow.value && useStatusStore().isPlaying) {
+        await player.pause();
+        if (!isActiveSessionValid(token, expectedRoomId)) return 0;
+      }
+    }
     const songId = String(
       data.songId ?? asRecord(data.playingSong)?.songId ?? asRecord(data.currentSong)?.id ?? "",
     ).trim();
-    const played = Math.max(0, Number(data.progress ?? data.playedTime ?? 0) || 0);
-    playedTimeMs.value = played;
+    const progress = data.progress ?? data.playedTime;
+    const hasPosition = progress != null && Number.isFinite(Number(progress));
+    if (hasPosition || currentSong.value?.songId !== songId) {
+      playedTimeMs.value = hasPosition ? Math.max(0, Math.round(Number(progress))) : 0;
+    }
+    clockSampleAt = !followPausedByHost && hasPosition ? Date.now() : null;
     if (songId && /^\d+$/.test(songId)) {
-      if (!currentSong.value || currentSong.value.songId !== songId) {
-        const tracks = await songsByIds([songId]).catch(() => [] as Track[]);
+      const local = useMediaStore().track;
+      const sameSong = local?.source === "netease" && local.id === songId;
+      if (
+        followPausedByHost &&
+        !localMutedFollow.value &&
+        sameSong &&
+        hasPosition &&
+        Math.abs(playback.getCurrentTime() - playedTimeMs.value) > RESUME_SYNC_THRESHOLD_MS
+      ) {
+        // 暂停通知可能晚一个心跳，暂停后回到房主实际停下的位置
+        await player.seek(playedTimeMs.value);
         if (!isActiveSessionValid(token, expectedRoomId)) return 0;
-        if (tracks[0]) {
+      }
+      let track: Track | undefined;
+      if (!currentSong.value || currentSong.value.songId !== songId) {
+        track = sameSong ? local : (await songsByIds([songId]).catch(() => [] as Track[]))[0];
+        if (!isActiveSessionValid(token, expectedRoomId)) return 0;
+        if (track) {
           currentSong.value = {
-            songId: tracks[0].id,
+            songId: track.id,
             bizId: 0,
-            title: tracks[0].title,
-            artists: tracks[0].artists.map((a) => a.name).join(" / "),
-            cover: tracks[0].cover,
-            durationMs: tracks[0].duration,
+            title: track.title,
+            artists: track.artists.map((a) => a.name).join(" / "),
+            cover: track.cover,
+            durationMs: track.duration,
           };
-          songDurationMs.value = tracks[0].duration;
+          songDurationMs.value = track.duration;
         }
       }
-      await syncLocalPlayerToServerClock(songId, played, token, expectedRoomId);
+      if (!isHost && currentSong.value?.songId === songId) {
+        await syncLocalPlayerToServerClock(songId, token, expectedRoomId, {
+          forcePlay: resumeFromHost,
+          track,
+        });
+      }
       if (!isActiveSessionValid(token, expectedRoomId)) return 0;
     }
     const userList = data.members ?? data.users ?? data.roomUsers;
@@ -790,13 +854,14 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     }
     operating.value = true;
     try {
-      await neteaseApi.together_multi_song_operate({
+      const result = await neteaseApi.together_multi_song_operate({
         roomId: targetRoomId,
         songId,
         bizId,
         operate,
       });
       if (!isActiveSessionValid(token, targetRoomId)) return false;
+      confirmRoomOperation(result);
       await refreshMultiHeartbeat(token, targetRoomId);
       return isActiveSessionValid(token, targetRoomId);
     } catch (err) {
@@ -821,8 +886,9 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     }
     operating.value = true;
     try {
-      await neteaseApi.follow_listen_rcmd_song({ roomId: targetRoomId, songId });
+      const result = await neteaseApi.follow_listen_rcmd_song({ roomId: targetRoomId, songId });
       if (!isActiveSessionValid(token, targetRoomId)) return false;
+      confirmRoomOperation(result);
       toast.success("已向房主推荐此歌曲");
       return true;
     } catch (err) {
@@ -854,12 +920,13 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     }
     sendingChat.value = true;
     try {
-      await neteaseApi.together_multi_chat_send({
+      const result = await neteaseApi.together_multi_chat_send({
         roomId: targetRoomId,
         content,
         type: 0,
       });
       if (!isActiveSessionValid(token, targetRoomId)) return false;
+      confirmRoomOperation(result);
       const profile = useUserStore().profile;
       chatMessages.value = [
         ...chatMessages.value,
@@ -899,11 +966,12 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
       return false;
     }
     try {
-      await neteaseApi.together_multi_invite({
+      const result = await neteaseApi.together_multi_invite({
         roomId: targetRoomId,
         inviteUids: userIds,
       });
       if (!isActiveSessionValid(token, targetRoomId)) return false;
+      confirmRoomOperation(result);
       toast.success("已发送多人一起听邀请");
       return true;
     } catch (err) {
@@ -925,14 +993,12 @@ export const useMultiTogetherStore = defineStore("multiTogether", () => {
     localMutedFollow.value = !localMutedFollow.value;
     if (localMutedFollow.value) {
       await player.pause();
+    } else if (mode.value === "follow" && creatorId.value === boundUserId) {
+      await player.play();
     } else if (currentSong.value) {
-      await syncLocalPlayerToServerClock(
-        currentSong.value.songId,
-        playedTimeMs.value,
-        token,
-        targetRoomId,
-        true,
-      );
+      await syncLocalPlayerToServerClock(currentSong.value.songId, token, targetRoomId, {
+        forcePlay: true,
+      });
     }
   };
 

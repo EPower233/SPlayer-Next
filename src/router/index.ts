@@ -93,6 +93,11 @@ const router = createRouter({
           component: () => import("@/pages/Stats.vue"),
         },
         {
+          path: "user/:uid",
+          name: "user-profile",
+          component: () => import("@/pages/UserProfile.vue"),
+        },
+        {
           path: "messages",
           name: "messages",
           component: () => import("@/pages/Messages.vue"),

@@ -7,6 +7,7 @@ import {
   submitNeteaseComment,
   toggleNeteaseCommentLike,
 } from "@/apis/comment/netease";
+import { validUserId } from "@/utils/link";
 import { useStatusStore } from "@/stores/status";
 import { useUserStore } from "@/stores/user";
 import { toast } from "@/composables/useToast";
@@ -697,7 +698,18 @@ onBeforeUnmount(() => {
                 <div class="flex items-start justify-between gap-3">
                   <div class="min-w-0">
                     <div class="flex items-center gap-2">
-                      <span class="truncate text-[13px] font-semibold leading-snug text-on-surface">
+                      <RouterLink
+                        v-if="isNeteaseSource && validUserId(item.userId)"
+                        class="truncate text-[13px] font-semibold leading-snug text-on-surface hover:text-primary no-underline"
+                        :to="{ name: 'user-profile', params: { uid: item.userId } }"
+                        @click="status.commentsOpen = false"
+                      >
+                        {{ item.userName }}
+                      </RouterLink>
+                      <span
+                        v-else
+                        class="truncate text-[13px] font-semibold leading-snug text-on-surface"
+                      >
                         {{ item.userName }}
                       </span>
                       <STag

@@ -13,6 +13,7 @@ import { songsByIds } from "@/apis/song/netease";
 import { useUserStore } from "@/stores/user";
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
+import { useSettingsStore } from "@/stores/settings";
 import { useTogetherStore } from "@/stores/together";
 import { useMultiTogetherStore } from "@/stores/multiTogether";
 import * as queue from "@/stores/queue";
@@ -51,6 +52,7 @@ export interface RelayServerConfig {
 
 const DEFAULT_SNAPSHOT_SIZE = 50;
 const PROGRESS_SUBMIT_INTERVAL_MS = 25_000;
+const AUTO_CONTINUE_TIMEOUT_MS = 3000;
 
 /** 将播放器模式映射为 NCM 接力 playMode */
 export const mapPlayModeForRelay = (repeatMode: RepeatMode, shuffleMode: ShuffleMode): string => {
@@ -174,6 +176,8 @@ export const parseRelayPullInfo = (body: unknown): RelayPulledInfo | null => {
 export const useRelayStore = defineStore(
   "relay",
   () => {
+    /** 启动或登录时自动接回云端进度，与本机上报开关独立 */
+    const autoContinueEnabled = ref(true);
     /** 自动上报本机播放队列与进度 */
     const autoSubmitEnabled = ref(false);
     /** 跨端接力弹窗开关 */
@@ -197,7 +201,7 @@ export const useRelayStore = defineStore(
       `sp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
     let sessionId = createSessionId();
-    let installed = false;
+    let stopSnapshotWatch: (() => void) | null = null;
     let requestEpoch = 0;
     let pullToken = 0;
     let configToken = 0;
@@ -240,17 +244,16 @@ export const useRelayStore = defineStore(
       sessionId = createSessionId();
     };
 
-    watch(getCurrentUserKey, (nextKey, prevKey) => {
-      if (nextKey !== prevKey) {
-        resetAccountState();
-      }
-    });
-
     const canUploadNow = (): boolean => {
       const user = useUserStore();
       const media = useMediaStore();
       // 对齐 Android utils.l4 + datasource.a：服务端 RelayConfigVO.enable 为总开关，关闭时阻断自动上传与进度上报
-      if (!user.isLoggedIn || !autoSubmitEnabled.value || !serverConfig.value.enable) {
+      if (
+        !user.isLoggedIn ||
+        pulling.value ||
+        !autoSubmitEnabled.value ||
+        !serverConfig.value.enable
+      ) {
         return false;
       }
       // 一起听进行中时暂停跨端接力上报（对齐 Android PlayContinueHandleImp）
@@ -414,9 +417,10 @@ export const useRelayStore = defineStore(
       }
     };
 
-    /** 拉取云端或指定设备的播放进度并在本机无缝续播 */
+    /** 拉取云端进度，自动接力时让位于用户操作及房间恢复 */
     const pullAndContinue = async (
       targetDeviceId?: string,
+      automatic = false,
     ): Promise<
       { ok: true; trackCount: number; currentTitle: string } | { ok: false; error: string }
     > => {
@@ -429,6 +433,11 @@ export const useRelayStore = defineStore(
       }
       const token = ++pullToken;
       const epoch = requestEpoch;
+      const status = useStatusStore();
+      const initialQueue = queue.queue.value;
+      const initialTrack = useMediaStore().track;
+      const initialPosition = status.position;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       // 即使本轮请求返回前已经退出房间，也不能恢复入房前的接力
       let interrupted = false;
       const stopWatchingRoom = watch(
@@ -438,12 +447,27 @@ export const useRelayStore = defineStore(
         },
         { flush: "sync" },
       );
-      const getAbortReason = (): string | null => {
+      /** 自动接力在等待云端时不能覆盖本机新选择 */
+      const getAbortReason = (beforePlay = true): string | null => {
         if (token !== pullToken || epoch !== requestEpoch || getCurrentUserKey() !== startUserKey) {
           return "账号或拉取状态已变化，已取消本次跨端接力";
         }
         if (interrupted || isTogetherOccupied()) {
           return "已进入一起听房间，已取消本次跨端接力";
+        }
+        if (
+          automatic &&
+          beforePlay &&
+          (!autoContinueEnabled.value ||
+            !serverConfig.value.enable ||
+            status.isPlaying ||
+            status.trackLoading ||
+            status.fmMode ||
+            queue.queue.value !== initialQueue ||
+            useMediaStore().track !== initialTrack ||
+            status.position !== initialPosition)
+        ) {
+          return "本机播放状态已变化，已取消自动接力";
         }
         return null;
       };
@@ -451,7 +475,22 @@ export const useRelayStore = defineStore(
       pulling.value = true;
       lastError.value = "";
       try {
-        const body = await neteaseApi.relay_play_pull(targetDeviceId ? { targetDeviceId } : {});
+        // 仅限制启动时等待云端的时间，播放器开始加载后由播放器管理超时
+        const deadline = automatic
+          ? new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error("自动接力超时")), AUTO_CONTINUE_TIMEOUT_MS);
+            })
+          : null;
+        /** 手动拉取沿用接口本身的超时设置 */
+        const waitFor = <T>(task: Promise<T>) => (deadline ? Promise.race([task, deadline]) : task);
+        if (automatic) {
+          await waitFor(fetchConfig());
+          const reason = getAbortReason();
+          if (reason) return { ok: false, error: reason };
+        }
+        const body = await waitFor(
+          neteaseApi.relay_play_pull(targetDeviceId ? { targetDeviceId } : {}),
+        );
         const abortedAfterPull = getAbortReason();
         if (abortedAfterPull) return { ok: false, error: abortedAfterPull };
 
@@ -459,7 +498,7 @@ export const useRelayStore = defineStore(
         if (!info || info.resourceIds.length === 0) {
           return { ok: false, error: "云端暂无可接力的播放进度" };
         }
-        const tracks = await songsByIds(info.resourceIds);
+        const tracks = await waitFor(songsByIds(info.resourceIds));
         const abortedAfterSongs = getAbortReason();
         if (abortedAfterSongs) return { ok: false, error: abortedAfterSongs };
 
@@ -476,18 +515,23 @@ export const useRelayStore = defineStore(
           };
         }
         const targetIndex = foundIndex;
-        if (info.sessionId) sessionId = info.sessionId;
-
-        await player.playFrom(tracks, { startIndex: targetIndex });
-        const abortedAfterPlay = getAbortReason();
+        clearTimeout(timer);
+        const autoPlay = !automatic || useSettingsStore().system.player.autoPlay;
+        await player.playFrom(tracks, {
+          startIndex: targetIndex,
+          startPosition: info.progressMs,
+          autoPlay,
+        });
+        const abortedAfterPlay = getAbortReason(false);
         if (abortedAfterPlay) return { ok: false, error: abortedAfterPlay };
 
-        if (info.progressMs > 1000) {
-          await player.seek(info.progressMs);
+        if (
+          useMediaStore().track?.id !== tracks[targetIndex]?.id ||
+          (status.state !== "playing" && status.state !== "paused")
+        ) {
+          return { ok: false, error: "未能加载接力歌曲" };
         }
-        if (getAbortReason()) {
-          return { ok: false, error: "跨端接力已被新状态中断" };
-        }
+        if (info.sessionId) sessionId = info.sessionId;
         lastSyncedAt.value = Date.now();
         return {
           ok: true,
@@ -496,16 +540,33 @@ export const useRelayStore = defineStore(
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        if (token === pullToken && epoch === requestEpoch) {
+        if (!automatic && token === pullToken && epoch === requestEpoch) {
           lastError.value = message;
         }
         return { ok: false, error: message };
       } finally {
+        clearTimeout(timer);
         stopWatchingRoom();
         if (token === pullToken) {
           pulling.value = false;
         }
       }
+    };
+
+    /** 仅在账号准备好且本机空闲时自动接力 */
+    const autoContinue = async (): Promise<boolean> => {
+      const status = useStatusStore();
+      if (
+        !autoContinueEnabled.value ||
+        !useUserStore().profile?.userId ||
+        pulling.value ||
+        isTogetherOccupied() ||
+        status.isPlaying ||
+        status.trackLoading ||
+        status.fmMode
+      )
+        return false;
+      return (await pullAndContinue(undefined, true)).ok;
     };
 
     const scheduleSnapshotSubmit = (): void => {
@@ -517,27 +578,30 @@ export const useRelayStore = defineStore(
       }, 2000);
     };
 
+    // 先作废旧账号的请求再接回新进度，避免两个监听器乱序取消刚开始的续播
+    watch(getCurrentUserKey, (userKey) => {
+      resetAccountState();
+      if (userKey === null || !stopSnapshotWatch) return;
+      if (autoContinueEnabled.value) {
+        void autoContinue();
+      } else if (autoSubmitEnabled.value) {
+        void fetchConfig();
+      }
+    });
+
     /** 在播放器初始化后安装跨端接力监听 */
     const install = (): void => {
-      if (installed) return;
-      installed = true;
+      if (stopSnapshotWatch) return;
       const media = useMediaStore();
       const status = useStatusStore();
 
-      watch(
+      stopSnapshotWatch = watch(
         () => [media.track?.id, status.repeatMode, status.shuffleMode, autoSubmitEnabled.value],
         () => scheduleSnapshotSubmit(),
       );
 
-      watch(
-        getCurrentUserKey,
-        (userKey) => {
-          if (userKey !== null && autoSubmitEnabled.value) {
-            void fetchConfig();
-          }
-        },
-        { immediate: true },
-      );
+      // 首次启动的续播由播放器在检查一起听房间后触发
+      if (getCurrentUserKey() !== null && autoSubmitEnabled.value) void fetchConfig();
 
       progressTimer = setInterval(() => {
         if (status.isPlaying && canUploadNow()) {
@@ -556,10 +620,14 @@ export const useRelayStore = defineStore(
         clearTimeout(debounceTimer);
         debounceTimer = null;
       }
-      installed = false;
+      stopSnapshotWatch?.();
+      stopSnapshotWatch = null;
     };
+    onScopeDispose(dispose);
 
     return {
+      autoContinueEnabled,
+      autoContinue,
       autoSubmitEnabled,
       dialogOpen,
       devices,
@@ -582,7 +650,7 @@ export const useRelayStore = defineStore(
   {
     persist: {
       storage: localStorage,
-      pick: ["autoSubmitEnabled"],
+      pick: ["autoSubmitEnabled", "autoContinueEnabled"],
     },
   },
 );

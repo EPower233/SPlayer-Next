@@ -303,6 +303,15 @@ const scrollToPlaying = (): void => {
 /** 当前滚动位置 */
 const scrollTop = ref(0);
 
+/** 搜索条件变化时从首条结果开始，追加歌曲不改变当前位置 */
+watch(
+  () => props.searchQuery.trim(),
+  () => {
+    scrollTop.value = 0;
+    virtualListRef.value?.scrollTo(0);
+  },
+);
+
 /** 回顶按钮显示阈值 */
 const canScrollTop = computed(() => scrollTop.value > 100);
 

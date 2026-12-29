@@ -20,6 +20,8 @@ export interface Collection {
   description?: string;
   /** 创建者/歌手 */
   creator?: string;
+  /** 歌单创建者的公开用户编号 */
+  creatorId?: string;
   /** 歌手列表（专辑用） */
   artists?: Artist[];
   /** 歌曲列表 */
