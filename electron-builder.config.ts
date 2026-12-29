@@ -112,7 +112,8 @@ const config: Configuration = {
   extraFiles: [
     {
       from: "LICENSE",
-      to: "LICENSE",
+      // macOS 会把 Contents 根目录下的文件当成嵌套代码，许可证必须放在资源目录
+      to: process.platform === "darwin" ? "Resources/LICENSE" : "LICENSE",
     },
   ],
   win: {
@@ -144,7 +145,9 @@ const config: Configuration = {
     fileAssociations,
     icon: "public/icons/icon.icns",
     artifactName: "SPlayer-NCM-${version}-${arch}.${ext}",
-    identity: null,
+    // 在封装 DMG 和 ZIP 前对完整应用进行本地签名
+    identity: "-",
+    timestamp: "none",
     hardenedRuntime: false,
     notarize: false,
     darkModeSupport: true,
